@@ -3,7 +3,7 @@ local Workspace = game:GetService("Workspace")
 local MONSTER_NAME = "BlindMonster"
 
 -- 기본값 및 역당 상승량 설정
-local BASE_WALK_SPEED = 16
+local BASE_WALK_SPEED = 14 -- MonsterBrain multiplies this per state (players: walk 10 / sprint 15)
 local SPEED_PER_STATION = 1.2
 local MAX_WALK_SPEED = 32
 
@@ -38,11 +38,8 @@ local function applyDifficultyToMonster(stationCount: number)
 		return
 	end
 
-	local humanoid = monster:FindFirstChildOfClass("Humanoid")
-	if humanoid then
-		humanoid.WalkSpeed = targetSpeed
-	end
-
+	-- MonsterBrain owns Humanoid.WalkSpeed; it reads this attribute as its base speed.
+	monster:SetAttribute("BaseSpeed", targetSpeed)
 	monster:SetAttribute("StationCount", currentStationCount)
 	monster:SetAttribute("HearingRadius", targetRadius)
 end

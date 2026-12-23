@@ -3,7 +3,7 @@ local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 -- 괴물 모델 이름 및 감지 기준 (바로 앞 위주, 소음 감지 최소화)
-local MONSTER_MODEL_NAME = "Monster"
+local MONSTER_MODEL_NAME = "BlindMonster"
 local CHECK_INTERVAL = 0.25
 
 -- 1. 바로 앞 시야/근접 기준

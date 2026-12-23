@@ -337,7 +337,7 @@ end
 local function addMonsterSpawn(monsterSpawnsFolder: Instance, name: string, localPos: Vector3, patrolRadius: number)
 	local cf = toWorldCFrame(CFrame.new(localPos.X, 0.25, localPos.Z))
 	local p = makePart(monsterSpawnsFolder, name, Vector3.new(3.5, 0.5, 3.5), cf, Color3.fromRGB(200, 60, 60), Enum.Material.SmoothPlastic, false, 1)
-	p:SetAttribute("MonsterName", "Monster")
+	p:SetAttribute("MonsterName", "BlindMonster")
 	p:SetAttribute("PatrolRadius", patrolRadius)
 end
 
@@ -469,7 +469,7 @@ local function generateStationMap()
 	addMonsterSpawn(monsterSpawnsFolder, "MonsterSpawn_01", Vector3.new(0, 0, 34), 85)
 	addMonsterSpawn(monsterSpawnsFolder, "MonsterSpawn_02", Vector3.new(80, 0, 40), 60)
 
-	local existingMonster = Workspace:FindFirstChild("Monster")
+	local existingMonster = Workspace:FindFirstChild("BlindMonster")
 	if existingMonster and existingMonster:IsA("Model") then
 		local root = existingMonster.PrimaryPart or existingMonster:FindFirstChild("HumanoidRootPart")
 		if root and root:IsA("BasePart") and not root.Anchored then
