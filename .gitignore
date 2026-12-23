@@ -1,0 +1,5 @@
+.omc/
+*.rbxl.lock
+*.rbxlx.lock
+/build/
+.DS_Store
