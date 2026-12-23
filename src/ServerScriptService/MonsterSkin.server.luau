@@ -6,8 +6,10 @@
 --
 -- What it does for every BlindMonster: hides the old parts (they keep their collision and the
 -- Humanoid), clones the mesh, stands it on the floor under the root part, and welds it to the root so
--- MonsterBrain keeps moving/turning the monster as before. The mesh's front is +Z, so it is turned 180°
--- (flip YAW_OFFSET to 0 if it walks backwards).
+-- MonsterBrain keeps moving/turning the monster as before. The parts are joined with Motor6Ds (named
+-- "SkinMotor") so the client script MonsterAnimate can bob/sway/lean the body while it walks.
+-- Roblox faces -Z. With YAW_OFFSET = math.pi the imported mesh walked backwards, so it is 0 now
+-- (set it back to math.pi if a re-exported mesh ever faces the other way).
 
 local Workspace = game:GetService("Workspace")
 local ServerStorage = game:GetService("ServerStorage")
@@ -15,7 +17,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local SKIN_NAME = "Monster_Painted"
 local MONSTER_NAME = "BlindMonster"
-local YAW_OFFSET = math.pi
+local YAW_OFFSET = 0
 local WAIT_FOR_PARTS = 15
 local FLOOR_RAY_LENGTH = 60
 
@@ -119,12 +121,16 @@ local function applySkin(model: Model)
 			desc.CanTouch = false
 			desc.CanQuery = false
 			desc.Massless = true
-			local weld = Instance.new("WeldConstraint")
-			weld.Part0 = root
-			weld.Part1 = desc
-			weld.Parent = desc
+			local motor = Instance.new("Motor6D")
+			motor.Name = "SkinMotor"
+			motor.Part0 = root
+			motor.Part1 = desc
+			motor.C0 = root.CFrame:ToObjectSpace(desc.CFrame)
+			motor.C1 = CFrame.identity
+			motor.Parent = desc
 		end
 	end
+	skin:SetAttribute("FootOffset", root.Position.Y - floorY) -- root-to-floor distance, the pivot MonsterAnimate leans around
 	skin.Parent = model
 	model:SetAttribute("SkinApplied", true)
 end

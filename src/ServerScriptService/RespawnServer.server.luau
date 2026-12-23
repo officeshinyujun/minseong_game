@@ -23,6 +23,11 @@ RESPAWN_REQUEST.OnServerEvent:Connect(function(player: Player)
 		return
 	end
 
+	-- 인당 목숨 하나: 탈락한 플레이어는 다시 생성되지 않는다 (GameOverRespawnServer가 표시)
+	if player:GetAttribute("Eliminated") == true then
+		return
+	end
+
 	-- 살아 있는 상태에서의 무단 리스폰 요청은 무시 (필요 시 로비 복귀용으로 확장 가능)
 	if not isPlayerDead(player) then
 		return

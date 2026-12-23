@@ -54,8 +54,22 @@ local function placeInTrainIfAvailable(character: Model)
 	character:PivotTo(targetCF)
 end
 
+-- 인당 목숨 하나: 한 번 죽으면(역이 바뀌어도) 다시 살아나지 않고 관전만 한다.
+-- 플레이어 어트리뷰트 "Eliminated"로 표시하며 RespawnServer도 이것을 본다. 서버를 나갔다 다시 들어오면 초기화된다.
+local function watchLife(player: Player, character: Model)
+	local humanoid = character:WaitForChild("Humanoid", 10)
+	if humanoid and humanoid:IsA("Humanoid") then
+		humanoid.Died:Connect(function()
+			player:SetAttribute("Eliminated", true)
+		end)
+	end
+end
+
 local function loadCharacterSafe(player: Player, tag: string)
 	if not player.Parent then
+		return
+	end
+	if player:GetAttribute("Eliminated") == true then
 		return
 	end
 	if spawningByUserId[player.UserId] then
@@ -96,6 +110,9 @@ local function loadCharacterSafe(player: Player, tag: string)
 end
 
 local function canManualRespawn(player: Player): boolean
+	if player:GetAttribute("Eliminated") == true then
+		return false
+	end
 	local character = player.Character
 	if not character then
 		return true
@@ -105,12 +122,20 @@ local function canManualRespawn(player: Player): boolean
 end
 
 for _, player in ipairs(Players:GetPlayers()) do
-	if not player.Character then
+	player.CharacterAdded:Connect(function(character: Model)
+		watchLife(player, character)
+	end)
+	if player.Character then
+		task.spawn(watchLife, player, player.Character)
+	else
 		loadCharacterSafe(player, "existing_initial")
 	end
 end
 
 Players.PlayerAdded:Connect(function(player: Player)
+	player.CharacterAdded:Connect(function(character: Model)
+		watchLife(player, character)
+	end)
 	task.wait(0.2)
 	if player.Parent and not player.Character then
 		loadCharacterSafe(player, "join_initial")

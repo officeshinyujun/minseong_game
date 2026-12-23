@@ -51,10 +51,15 @@ local CARRY_MARGIN = Vector3.new(1.2, 2.0, 1.2)
 local OUTSIDE_WAIT_INTERVAL = 2.5
 local OUTSIDE_MAX_HOLD_TIME = 15.0
 
+-- 승강장(출구) 쪽 문만 열린다. 열차는 TRAIN_YAW 90도로 서므로 열차 로컬 -X(LeftDoor_*)가 승강장·출구 방향,
+-- 로컬 +X(RightDoor_*)는 선로 쪽이다. 선로 쪽 문은 닫힌 채로 둔다.
+local EXIT_DOOR_PREFIX = "LeftDoor"
+
 type DoorSpec = {
 	part: BasePart,
 	closedLocalCF: CFrame,
 	openSign: number, -- -1: -Z 방향, 1: +Z 방향
+	isExit: boolean, -- true인 문만 열린다
 }
 
 local doorSpecs: { DoorSpec } = {}
@@ -122,6 +127,7 @@ local function rebuildDoorSpecs()
 				part = desc,
 				closedLocalCF = primaryCF:ToObjectSpace(desc.CFrame),
 				openSign = getDoorOpenSign(desc),
+				isExit = desc.Name:sub(1, #EXIT_DOOR_PREFIX) == EXIT_DOOR_PREFIX,
 			})
 		end
 	end
@@ -204,13 +210,14 @@ local function animateDoors(open: boolean)
 		part.AssemblyLinearVelocity = Vector3.zero
 		part.AssemblyAngularVelocity = Vector3.zero
 
-		if open then
+		local opens = open and spec.isExit
+		if opens then
 			part.CanCollide = false
 		end
 
 		local baseWorldCF = primaryCF * spec.closedLocalCF
 		local targetWorldCF = baseWorldCF
-		if open then
+		if opens then
 			targetWorldCF = baseWorldCF * CFrame.new(0, 0, spec.openSign * DOOR_OPEN_OFFSET)
 		end
 
@@ -246,10 +253,11 @@ local function animateDoors(open: boolean)
 		local part = spec.part
 		if part and part.Parent then
 			local baseWorldCF = finalPrimaryCF * spec.closedLocalCF
-			local finalCF = open and (baseWorldCF * CFrame.new(0, 0, spec.openSign * DOOR_OPEN_OFFSET)) or baseWorldCF
+			local opens = open and spec.isExit
+			local finalCF = opens and (baseWorldCF * CFrame.new(0, 0, spec.openSign * DOOR_OPEN_OFFSET)) or baseWorldCF
 			part.Anchored = true
 			part.CFrame = finalCF
-			part.CanCollide = not open
+			part.CanCollide = not opens
 		end
 	end
 end

@@ -14,6 +14,13 @@
 -- IsSprinting/IsCrouching attributes do not replicate, they are only honoured if they ever do),
 -- plus NoiseEvent(pos, radius) and the NoisePos/NoiseId coin lure from CoinConsumeServer.
 -- Walking speed = model attribute BaseSpeed (written by MonsterEscalationServer) x SPEED_MULT.
+--
+-- MonsterSpawnGate drives three model attributes that this script obeys:
+--   Dormant (true)  parked, does nothing at all (first station / while the train is in the tunnel)
+--   GraceUntil      Workspace server time; before it the monster hears and sees nothing
+--   ActivatedAt     server time of release; hearing fades in over HEARING_RAMP_SECONDS afterwards
+-- Players inside the train (character attribute InTrain, TrainSafeZone) do not exist for the monster.
+-- Killing is done by MonsterCatchServer (touch = instant death), not here.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -52,9 +59,9 @@ local SIGHT_RANGE = 14
 local SIGHT_DOT = 0.6
 local PROXIMITY_RANGE = 5
 local CHASE_LOSE_TIME = 2.5
-local ATTACK_DISTANCE = 4.2
-local ATTACK_DAMAGE = 25
-local ATTACK_COOLDOWN = 1.2
+local ATTACK_DISTANCE = 2.6 -- stops this close to its prey; MonsterCatchServer kills on contact
+local HEARING_RAMP_SECONDS = 70 -- after the grace period hearing grows from RAMP_START to full
+local HEARING_RAMP_START = 0.4
 
 -- Movement
 local DEFAULT_BASE_SPEED = 14
@@ -92,7 +99,7 @@ local function livingPlayers()
 			table.insert(characters, char)
 			local humanoid = char:FindFirstChildOfClass("Humanoid")
 			local root = char:FindFirstChild("HumanoidRootPart")
-			if humanoid and root and root:IsA("BasePart") and humanoid.Health > 0 then
+			if humanoid and root and root:IsA("BasePart") and humanoid.Health > 0 and char:GetAttribute("InTrain") ~= true then
 				table.insert(alive, { player = player, char = char, humanoid = humanoid, root = root })
 			end
 		end
@@ -273,6 +280,19 @@ local function sense(ctl, now: number)
 		then math.clamp(hearingRadius / HEARING_REFERENCE, 0.5, MAX_HEARING_MULT)
 		else 1
 
+	-- grace period after MonsterSpawnGate released it: deaf and blind; then hearing fades in
+	local serverNow = Workspace:GetServerTimeNow()
+	local graceUntil = ctl.model:GetAttribute("GraceUntil")
+	local activatedAt = ctl.model:GetAttribute("ActivatedAt")
+	if typeof(graceUntil) == "number" and serverNow < graceUntil then
+		table.clear(ctl.sounds)
+		return
+	end
+	if typeof(graceUntil) == "number" and typeof(activatedAt) == "number" then
+		local ramp = math.clamp((serverNow - graceUntil) / HEARING_RAMP_SECONDS, 0, 1)
+		ctl.hearingMult *= HEARING_RAMP_START + (1 - HEARING_RAMP_START) * ramp
+	end
+
 	local alerted = ctl.model:GetAttribute("Alerted") == true
 	local detectedId = ctl.model:GetAttribute("TargetUserId")
 	local seen, seenDist = nil, math.huge
@@ -359,7 +379,11 @@ function STATE_STEP.CHASE(ctl, now: number)
 	local char = player and player.Character
 	local humanoid = char and char:FindFirstChildOfClass("Humanoid")
 	local root = char and char:FindFirstChild("HumanoidRootPart")
-	if not (humanoid and root and humanoid.Health > 0) or now - ctl.lastSeenAt > CHASE_LOSE_TIME then
+	if
+		not (humanoid and root and humanoid.Health > 0)
+		or char:GetAttribute("InTrain") == true
+		or now - ctl.lastSeenAt > CHASE_LOSE_TIME
+	then
 		beginInvestigate(ctl, ctl.lastKnown, ctl.lastKnown, LOST_TARGET_PRIORITY, "lost target")
 		return
 	end
@@ -367,10 +391,6 @@ function STATE_STEP.CHASE(ctl, now: number)
 	if (targetPos - myPos).Magnitude <= ATTACK_DISTANCE then
 		ctl.humanoid:MoveTo(myPos)
 		Nav.resetProgress(ctl)
-		if now - ctl.lastAttackAt >= ATTACK_COOLDOWN then
-			ctl.lastAttackAt = now
-			humanoid:TakeDamage(ATTACK_DAMAGE)
-		end
 		return
 	end
 	local direct = now >= ctl.forcePathUntil
@@ -450,6 +470,10 @@ local function step(ctl, dt: number)
 		ctl.ready = false
 		return
 	end
+	if ctl.model:GetAttribute("Dormant") == true then
+		ctl.ready = false -- on release it starts over in IDLE
+		return
+	end
 	local now = os.clock()
 	if not ctl.ready then
 		ctl.ready, ctl.senseAcc = true, SENSE_INTERVAL
@@ -500,7 +524,7 @@ local function register(inst: Instance)
 		model = inst, alive = true, ready = false, state = "IDLE", stateAt = 0,
 		sounds = {}, exclude = { inst }, moveParams = Nav.makeParams({ inst }), hearingMult = 1,
 		pathId = 0, lastPathAt = 0, stuckCount = 0, wpIndex = 1, progressAt = 0,
-		lastAttackAt = 0, lastSeenAt = 0, forcePathUntil = 0, senseAcc = 0,
+		lastSeenAt = 0, forcePathUntil = 0, senseAcc = 0,
 		lastNoiseId = inst:GetAttribute("NoiseId"),
 		airborne = setmetatable({}, { __mode = "k" }), -- [Player] = airborne last sample
 	}

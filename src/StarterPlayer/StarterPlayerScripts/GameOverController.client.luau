@@ -265,6 +265,8 @@ local function buildGameOverGui()
 	retryBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 	retryBtn.Text = "재시작"
 	retryBtn.ZIndex = 12
+	retryBtn.Visible = false -- 인당 목숨 하나: 재시작 없음, 관전만 (서버도 막는다)
+	retryBtn.Active = false
 	retryBtn.Parent = panel
 
 	for _, btn in ipairs({ prevBtn, nextBtn, retryBtn }) do
