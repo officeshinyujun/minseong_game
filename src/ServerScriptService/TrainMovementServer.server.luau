@@ -4,9 +4,12 @@ local TweenService = game:GetService("TweenService")
 
 -- 열차 길이(로컬 Z)를 선로 방향(맵 X축)에 맞추는 회전. 선로 뒤(노란 안전선 안쪽)에 정차하도록 +90도
 local TRAIN_YAW_DEG = 90
--- 정차 기준점(맵 좌표계)에서 열차를 옮기는 값. +Z = 승강장 쪽.
--- 노란 안전선(선로 중심에서 +11.8)을 건너 승강장 쪽에 서도록 선 중심 기준 대칭(11.8*2 = 23.6)
-local TRAIN_OFFSET_LOCAL = Vector3.new(0, 0, 23.6)
+-- 정차 기준점(선로 중심, 맵 좌표계)에서 열차를 옮기는 값. +Z = 승강장 쪽, Y = 위.
+-- Z = 4: 열차(폭 13)가 선로 구덩이(Z -11..11) 위에 올라서고 승강장 쪽 벽이 Z 10.5로 승강장 턱(11)에 거의 붙는다.
+--   (예전 23.6 / 19.5는 승강장 바닥 위에 올라탄 위치였다.)
+-- Y = -0.4: 열차 바닥 윗면이 승강장 바닥과 같은 높이가 된다 (TrainBody 중심이 정차 기준 Y, 두께 0.8).
+-- 선로 쪽/승강장 쪽으로 더 붙이려면 Z만 바꾼다. 안전선(노란 줄)은 Z 11.8.
+local TRAIN_OFFSET_LOCAL = Vector3.new(0, -0.4, 4.0)
 local DOOR_OFFSETS_CSV = "-6,14" -- BuildSubwayTrain의 출입문 위치(열차 로컬 Z)
 
 local APPROACH_DISTANCE = 140
@@ -225,8 +228,13 @@ local function main()
 	end
 
 	local targetStopCF = resolveTargetStopCFrame(anchor)
+	print(("[TrainMovementServer] 정차 오프셋(선로 기준, 맵 로컬) = %s"):format(tostring(TRAIN_OFFSET_LOCAL)))
 	decelerateToStop(train, anchor, targetStopCF)
 	startStopGuard(train, targetStopCF)
+	local pivot = getTrainPivot(train)
+	if pivot then
+		print(("[TrainMovementServer] 정차 완료, 선로 중심 기준 위치 = %s"):format(tostring(getBaseStopCFrame(anchor):ToObjectSpace(pivot).Position)))
+	end
 
 	anchor:GetAttributeChangedSignal("StopCFrame"):Connect(function()
 		local updatedCF = resolveTargetStopCFrame(anchor)

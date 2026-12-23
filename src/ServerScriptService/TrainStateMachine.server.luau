@@ -4,7 +4,7 @@ local ServerStorage = game:GetService("ServerStorage")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
-local TRAIN_MODEL = Workspace:WaitForChild("SubwayTrain") :: Model
+local TRAIN_MODEL = require(script.Parent:WaitForChild("WaitForTrain"))() :: Model
 local TRAIN_PRIMARY = (TRAIN_MODEL.PrimaryPart or TRAIN_MODEL:WaitForChild("TrainBody")) :: BasePart
 local CABIN_ZONE = TRAIN_MODEL:FindFirstChild("CabinZone", true) :: BasePart?
 local TRAIN_SPAWN = TRAIN_MODEL:FindFirstChild("TrainSpawn", true) :: BasePart?
@@ -51,15 +51,19 @@ local CARRY_MARGIN = Vector3.new(1.2, 2.0, 1.2)
 local OUTSIDE_WAIT_INTERVAL = 2.5
 local OUTSIDE_MAX_HOLD_TIME = 15.0
 
--- 승강장(출구) 쪽 문만 열린다. 열차는 TRAIN_YAW 90도로 서므로 열차 로컬 -X(LeftDoor_*)가 승강장·출구 방향,
--- 로컬 +X(RightDoor_*)는 선로 쪽이다. 선로 쪽 문은 닫힌 채로 둔다.
+-- 승강장(출구) 쪽 문만 열린다. 문 이름이 아니라 위치로 고른다: 문이 열차 로컬 어느 쪽(±X) 벽에 있는지 보고,
+-- 그 벽이 승강장 안쪽(맵 +Z, TrainStopAnchor의 StopCFrame.ZVector) 방향이면 출구 쪽이다. 선로 쪽 문은 닫힌 채로 둔다.
+-- 앵커를 못 찾으면 예전 가정(열차 로컬 -X = LeftDoor_*)을 쓴다.
 local EXIT_DOOR_PREFIX = "LeftDoor"
+-- 반대쪽 문이 열리면 이 값을 -1 / 1 로 고정한다 (-1 = 열차 로컬 왼쪽 벽, 1 = 오른쪽 벽). nil이면 자동 판정.
+local EXIT_SIDE_OVERRIDE: number? = nil
 
 type DoorSpec = {
 	part: BasePart,
 	closedLocalCF: CFrame,
 	openSign: number, -- -1: -Z 방향, 1: +Z 방향
-	isExit: boolean, -- true인 문만 열린다
+	isExit: boolean, -- true인 문만 열린다 (animateDoors가 열 때마다 다시 계산)
+	localSide: number, -- 열차 로컬 X 부호 (-1 왼쪽 벽, 1 오른쪽 벽)
 }
 
 local doorSpecs: { DoorSpec } = {}
@@ -128,6 +132,7 @@ local function rebuildDoorSpecs()
 				closedLocalCF = primaryCF:ToObjectSpace(desc.CFrame),
 				openSign = getDoorOpenSign(desc),
 				isExit = desc.Name:sub(1, #EXIT_DOOR_PREFIX) == EXIT_DOOR_PREFIX,
+				localSide = if primaryCF:ToObjectSpace(desc.CFrame).Position.X < 0 then -1 else 1,
 			})
 		end
 	end
@@ -187,6 +192,22 @@ local function cancelActiveDoorTweens()
 	end
 end
 
+-- 열차 어느 쪽 벽(-1/1)이 승강장 안쪽을 보는지. 알 수 없으면 nil.
+local function getExitSide(primaryCF: CFrame): number?
+	local map = Workspace:FindFirstChild("StationMap")
+	local props = map and map:FindFirstChild("LightingProps")
+	local anchor = props and props:FindFirstChild("TrainStopAnchor")
+	local stop = anchor and anchor:GetAttribute("StopCFrame")
+	if typeof(stop) ~= "CFrame" then
+		return nil
+	end
+	local dot = primaryCF.XVector:Dot(stop.ZVector)
+	if math.abs(dot) < 0.3 then
+		return nil
+	end
+	return if dot > 0 then 1 else -1
+end
+
 local function animateDoors(open: boolean)
 	doorSequenceToken += 1
 	local myToken = doorSequenceToken
@@ -199,6 +220,27 @@ local function animateDoors(open: boolean)
 
 	local primary = ensureTrainPrimary()
 	local primaryCF = primary.CFrame
+
+	if open then
+		local exitSide = EXIT_SIDE_OVERRIDE or getExitSide(primaryCF)
+		if exitSide then
+			for _, spec in ipairs(doorSpecs) do
+				spec.isExit = spec.localSide == exitSide
+			end
+		end
+		-- 어떤 이유로든 열릴 문이 하나도 없으면 전부 연다: 열차 안에 갇히는 것보다 낫다
+		local anyExit = false
+		for _, spec in ipairs(doorSpecs) do
+			anyExit = anyExit or spec.isExit
+		end
+		if not anyExit then
+			warn("[TrainStateMachine] 열릴 문을 못 골라 양쪽 문을 모두 엽니다.")
+			for _, spec in ipairs(doorSpecs) do
+				spec.isExit = true
+			end
+		end
+		print(("[TrainStateMachine] 열리는 문 쪽: %s"):format(exitSide and (exitSide < 0 and "왼쪽(-X)" or "오른쪽(+X)") or "앵커 없음, 이름 기준"))
+	end
 
 	for _, spec in ipairs(doorSpecs) do
 		local part = spec.part

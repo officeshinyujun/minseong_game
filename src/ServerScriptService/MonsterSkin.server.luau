@@ -18,6 +18,10 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local SKIN_NAME = "Monster_Painted"
 local MONSTER_NAME = "BlindMonster"
 local YAW_OFFSET = 0
+-- Texture fallback. The FBX import often drops the embedded texture (the monster then shows up plain black).
+-- Upload assets/export/Monster_Painted_Texture.png as an Image (Asset Manager > Bulk Import), copy its asset id
+-- and paste it here, e.g. "rbxassetid://1234567890". Used only for mesh parts that came in with no texture.
+local TEXTURE_ID = ""
 local WAIT_FOR_PARTS = 15
 local FLOOR_RAY_LENGTH = 60
 
@@ -115,6 +119,9 @@ local function applySkin(model: Model)
 
 	-- the skin is cosmetic: no collision, no touch, invisible to raycasts, weighs nothing
 	for _, desc in ipairs(skin:GetDescendants()) do
+		if desc:IsA("MeshPart") and TEXTURE_ID ~= "" and desc.TextureID == "" and not desc:FindFirstChildOfClass("SurfaceAppearance") then
+			desc.TextureID = TEXTURE_ID
+		end
 		if desc:IsA("BasePart") then
 			desc.Anchored = false
 			desc.CanCollide = false

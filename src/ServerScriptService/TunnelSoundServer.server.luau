@@ -1,7 +1,7 @@
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
-local TRAIN_MODEL = Workspace:WaitForChild("SubwayTrain") :: Model
+local TRAIN_MODEL = require(script.Parent:WaitForChild("WaitForTrain"))() :: Model
 local TRAIN_PRIMARY = (TRAIN_MODEL.PrimaryPart or TRAIN_MODEL:WaitForChild("TrainBody")) :: BasePart
 
 -- 볼륨 및 페이드 시간 설정

@@ -3,7 +3,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
 local Workspace = game:GetService("Workspace")
 
-local TRAIN_MODEL = Workspace:WaitForChild("SubwayTrain") :: Model
+local TRAIN_MODEL = require(script.Parent:WaitForChild("WaitForTrain"))() :: Model
 local TRAIN_STATUS_EVENT = ReplicatedStorage:FindFirstChild("TrainStatusEvent") :: RemoteEvent?
 
 local TOOL_NAME = "FuelCanTool"

@@ -9,3 +9,6 @@ Body, Interior, Doors, Glass, Undercarriage, Stripe, Lights (one plain material 
 Doors/openings: Z=-6 and Z=14, 8.4 wide, both sides. Hollow: use CollisionFidelity = PreciseConvexDecomposition
 on Body (or keep your invisible collision parts); set Interior/Doors/Glass CanCollide as needed.
 Monster: single mesh, 8 studs tall, ~3.5 wide, 478 tris, feet at Y=0, facing +Z; recolour black in code.
+
+Train in Roblox: import SubwayTrain_Painted.fbx (Scale Unit = Stud; texture SubwayTrain_Painted_Texture.png, rebuild with build_train_painted.py), put the model in ServerStorage named `SubwayTrain_Painted`;
+src/ServerScriptService/TrainSkin.server.luau overlays it on the part-built train (old shell hidden, collision/doors kept; the mesh Doors piece is not used).

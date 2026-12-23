@@ -16,7 +16,7 @@ local WALL_THICKNESS = 3
 local DOOR_HEIGHT = 16
 
 -- ── 선로/승강장 계약 좌표 (TrainMovementServer, PSDAlignToTrain 의존: 바꾸지 말 것) ──
--- 맵 로컬 좌표: 선로 중심선 Z = 0, X 방향으로 뻗음. 열차는 X = 0, Z = +23.6 에 정차한다.
+-- 맵 로컬 좌표: 선로 중심선 Z = 0, X 방향으로 뻗음. 열차는 X = 0, Z = +4 (선로 위, 승강장 턱 옆)에 정차한다 (TrainMovementServer의 TRAIN_OFFSET_LOCAL).
 local TRACK_Z = 0
 local TRACK_HALF_LENGTH = 175 -- 승강장(±100) + 양쪽 터널(±175)
 local PIT_HALF_WIDTH = 11

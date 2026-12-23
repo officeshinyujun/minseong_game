@@ -1,7 +1,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
-local TRAIN_MODEL = Workspace:WaitForChild("SubwayTrain") :: Model
+local TRAIN_MODEL = require(script.Parent:WaitForChild("WaitForTrain"))() :: Model
 local CEILING_LIGHTS = TRAIN_MODEL:FindFirstChild("CeilingLights") :: Folder?
 local WARNING_LAMP = TRAIN_MODEL:FindFirstChild("WarningLamp", true) :: BasePart?
 local TRAIN_STATUS_EVENT = ReplicatedStorage:FindFirstChild("TrainStatusEvent") :: RemoteEvent?

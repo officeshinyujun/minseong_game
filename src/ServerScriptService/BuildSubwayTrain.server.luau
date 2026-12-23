@@ -287,4 +287,6 @@ local function lockTrainAtStop(train: Model, stopCFrame: CFrame)
 	end)
 end
 
+-- 다른 스크립트(WaitForTrain)가 이 열차가 완성된 새 열차임을 알아보는 표시
+trainModel:SetAttribute("BuildComplete", true)
 print("[SubwayTrain] FuelPort를 앞자리 우측 벽면으로 이동 완료.")
