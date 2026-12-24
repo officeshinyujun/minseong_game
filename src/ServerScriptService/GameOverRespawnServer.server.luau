@@ -1,6 +1,6 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local Workspace = game:GetService("Workspace")
+local CharacterSpawner = require(script.Parent:WaitForChild("CharacterSpawner"))
 
 local RESPAWN_EVENT_NAME = "RequestRespawnEvent"
 local COOLDOWN_SECONDS = 1.0
@@ -22,37 +22,6 @@ end
 local respawnEvent = respawnEventInstance :: RemoteEvent
 
 local lastRequestByUserId: { [number]: number } = {}
-local spawningByUserId: { [number]: boolean } = {}
-
-local function placeInTrainIfAvailable(character: Model)
-	local trainModel = Workspace:FindFirstChild("SubwayTrain") :: Model?
-	if not trainModel then
-		return
-	end
-
-	local spawnPart = trainModel:FindFirstChild("TrainSpawn", true)
-	local primary = trainModel.PrimaryPart or trainModel:FindFirstChild("TrainBody", true)
-	local targetCF: CFrame? = nil
-
-	if spawnPart and spawnPart:IsA("BasePart") then
-		targetCF = spawnPart.CFrame * CFrame.new(0, 2.5, 0)
-	elseif primary and primary:IsA("BasePart") then
-		targetCF = primary.CFrame * CFrame.new(0, 3.5, -4)
-	end
-
-	if not targetCF then
-		return
-	end
-
-	local rootPart = character:FindFirstChild("HumanoidRootPart")
-	if rootPart and rootPart:IsA("BasePart") then
-		rootPart.Anchored = false
-		rootPart.AssemblyLinearVelocity = Vector3.zero
-		rootPart.AssemblyAngularVelocity = Vector3.zero
-	end
-
-	character:PivotTo(targetCF)
-end
 
 -- 인당 목숨 하나: 한 번 죽으면(역이 바뀌어도) 다시 살아나지 않고 관전만 한다.
 -- 플레이어 어트리뷰트 "Eliminated"로 표시하며 RespawnServer도 이것을 본다. 서버를 나갔다 다시 들어오면 초기화된다.
@@ -72,41 +41,12 @@ local function loadCharacterSafe(player: Player, tag: string)
 	if player:GetAttribute("Eliminated") == true then
 		return
 	end
-	if spawningByUserId[player.UserId] then
+	if CharacterSpawner.isSpawning(player) then
 		return
 	end
 
-	spawningByUserId[player.UserId] = true
-	task.spawn(function()
-		local success = false
-		for attempt = 1, 6 do
-			if not player.Parent then
-				break
-			end
-			local ok, err = pcall(function()
-				player:LoadCharacter()
-			end)
-			if ok and player.Character then
-				success = true
-				local char = player.Character
-				char:WaitForChild("HumanoidRootPart", 5)
-				task.wait(0.15)
-				if char.Parent then
-					placeInTrainIfAvailable(char)
-				end
-				break
-			elseif not ok then
-				warn(("[GameOverRespawnServer] %s 실패 (%s, %d): %s"):format(player.Name, tag, attempt, tostring(err)))
-			end
-			task.wait(0.35 * attempt)
-		end
-
-		if not success then
-			warn(("[GameOverRespawnServer] %s 최종 스폰 실패 (%s)"):format(player.Name, tag))
-		end
-
-		spawningByUserId[player.UserId] = nil
-	end)
+	-- 부활(MonetizationServer)도 같은 CharacterSpawner.loadAndPlace를 쓴다
+	task.spawn(CharacterSpawner.loadAndPlace, player, tag)
 end
 
 local function canManualRespawn(player: Player): boolean
@@ -159,5 +99,5 @@ end)
 
 Players.PlayerRemoving:Connect(function(player: Player)
 	lastRequestByUserId[player.UserId] = nil
-	spawningByUserId[player.UserId] = nil
+	CharacterSpawner.forget(player)
 end)

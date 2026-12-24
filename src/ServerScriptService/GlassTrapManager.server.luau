@@ -83,6 +83,10 @@ local function isGlassTrapPart(instance: Instance): boolean
 	if not instance:IsA("BasePart") then
 		return false
 	end
+	-- GlassShardServer가 놓는 일회용 함정(ShardTrap)은 여기서 다루지 않는다
+	if instance:GetAttribute("PlacedShardTrap") == true or instance.Name == "ShardPiece" or instance.Name == "ShardTrap" then
+		return false
+	end
 	return CollectionService:HasTag(instance, GLASS_TAG) or instance.Name:find("Glass") ~= nil
 end
 

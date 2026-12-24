@@ -9,11 +9,19 @@ local FLASHLIGHT_TOOL_NAMES = {
 }
 
 local BATTERY_ATTR = "Battery"
-local MAX_BATTERY = 100
-local REFILL_AMOUNT = 50
+local MAX_ATTR = "MaxBattery"
+local INFINITE_ATTR = "InfiniteBattery"
+local DEFAULT_MAX_BATTERY = 100
+-- 배터리 아이템 1개당 충전량 (절대값, MaxBattery까지만 채워짐). 희소성을 위해 40으로 설정.
+local BATTERY_CHARGE = 40
 local USE_COOLDOWN = 0.4
 
 local busyTools: { [Tool]: boolean } = {}
+
+-- 월드/상점 쪽 배터리 도구는 이름이 "Battery"이거나 ItemType 어트리뷰트가 "Battery"
+local function isBatteryItem(inst: Instance): boolean
+	return inst:IsA("Tool") and (inst.Name == BATTERY_TOOL_NAME or inst:GetAttribute("ItemType") == "Battery")
+end
 
 local function findFlashlight(player: Player): Tool?
 	local character = player.Character
@@ -57,19 +65,29 @@ local function useBattery(player: Player, Battery: Tool)
 		return
 	end
 
+	-- 닳지 않는 손전등(게임패스)은 배터리 아이템을 소모하지 않음
+	if flashlight:GetAttribute(INFINITE_ATTR) == true then
+		return
+	end
+
+	local maxBattery = flashlight:GetAttribute(MAX_ATTR)
+	if typeof(maxBattery) ~= "number" or maxBattery <= 0 then
+		maxBattery = DEFAULT_MAX_BATTERY
+	end
+
 	local currentBattery = flashlight:GetAttribute(BATTERY_ATTR)
 	if typeof(currentBattery) ~= "number" then
 		currentBattery = 0
 	end
 
 	-- 이미 가득 찼으면 소모하지 않음
-	if currentBattery >= MAX_BATTERY then
+	if currentBattery >= maxBattery then
 		return
 	end
 
 	busyTools[Battery] = true
 
-	local nextBattery = math.min(MAX_BATTERY, currentBattery + REFILL_AMOUNT)
+	local nextBattery = math.min(maxBattery, currentBattery + BATTERY_CHARGE)
 	flashlight:SetAttribute(BATTERY_ATTR, nextBattery)
 
 	local qty = Battery:GetAttribute("Quantity")
@@ -87,7 +105,7 @@ local function useBattery(player: Player, Battery: Tool)
 end
 
 local function hookBattery(tool: Tool)
-	if not tool:IsA("Tool") or tool.Name ~= BATTERY_TOOL_NAME then
+	if not isBatteryItem(tool) then
 		return
 	end
 	if tool:GetAttribute("BatteryHooked") == true then
@@ -109,13 +127,13 @@ local function hookBattery(tool: Tool)
 end
 
 for _, desc in ipairs(Workspace:GetDescendants()) do
-	if desc:IsA("Tool") and desc.Name == BATTERY_TOOL_NAME then
+	if isBatteryItem(desc) then
 		hookBattery(desc)
 	end
 end
 
 Workspace.DescendantAdded:Connect(function(desc)
-	if desc:IsA("Tool") and desc.Name == BATTERY_TOOL_NAME then
+	if isBatteryItem(desc) then
 		task.defer(hookBattery, desc)
 	end
 end)
@@ -123,7 +141,7 @@ end)
 Players.PlayerAdded:Connect(function(player)
 	local function bindContainer(container: Instance)
 		container.ChildAdded:Connect(function(child)
-			if child:IsA("Tool") and child.Name == BATTERY_TOOL_NAME then
+			if isBatteryItem(child) then
 				hookBattery(child)
 			end
 		end)
@@ -135,7 +153,7 @@ Players.PlayerAdded:Connect(function(player)
 	player.CharacterAdded:Connect(function(character)
 		bindContainer(character)
 		for _, child in ipairs(character:GetChildren()) do
-			if child:IsA("Tool") and child.Name == BATTERY_TOOL_NAME then
+			if isBatteryItem(child) then
 				hookBattery(child)
 			end
 		end

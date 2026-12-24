@@ -15,9 +15,6 @@ local STATION_TEMPLATES = ServerStorage:WaitForChild("StationTemplates") :: Fold
 local STATIONS_FOLDER = Workspace:FindFirstChild("Stations") :: Folder?
 local TRAIN_STATUS_EVENT = ReplicatedStorage:WaitForChild("TrainStatusEvent") :: RemoteEvent
 
-local StationPopulatorModule = script.Parent:FindFirstChild("StationPopulator")
-local StationPopulator = StationPopulatorModule and require(StationPopulatorModule :: ModuleScript) or nil
-
 local TrainState = {
 	Boarding = "Boarding",
 	ClosingDoors = "Closing",
@@ -337,11 +334,7 @@ local function spawnNextStation(nextNumber: number): Model?
 	nextStation:PivotTo(targetCFrame)
 	nextStation.Parent = STATIONS_FOLDER or Workspace
 
-	if nextNumber >= MIN_MONSTER_STATION and StationPopulator and type(StationPopulator.Populate) == "function" then
-		pcall(function()
-			StationPopulator.Populate(nextStation, 0.65)
-		end)
-	end
+	-- 역 아이템 배치는 LootSystem.server.luau가 TrainState/StationCount를 보고 처리한다 (StationPopulator 호출 제거).
 
 	return nextStation
 end

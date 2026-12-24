@@ -5,6 +5,7 @@
 -- ForceField does not stop, so the exceptions are explicit:
 --   * players inside the train (character attribute "InTrain", set by TrainSafeZone) are safe
 --   * a monster that is parked/not yet released (model attribute "Dormant") kills nobody
+--   * a stunned monster (model attribute "StunnedUntil" > Workspace server time) kills nobody
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -32,7 +33,11 @@ local function kill(character: Model)
 end
 
 local function monsterActive(monster: Model): boolean
-	return monster:GetAttribute("Dormant") ~= true
+	if monster:GetAttribute("Dormant") == true then
+		return false
+	end
+	local stunnedUntil = monster:GetAttribute("StunnedUntil")
+	return not (typeof(stunnedUntil) == "number" and Workspace:GetServerTimeNow() < stunnedUntil)
 end
 
 local touchConnected: { [BasePart]: boolean } = setmetatable({}, { __mode = "k" })

@@ -1,3 +1,4 @@
+local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -16,9 +17,11 @@ local spectateLabel: TextLabel? = nil
 local prevButton: TextButton? = nil
 local nextButton: TextButton? = nil
 local retryButton: TextButton? = nil
+local reviveButton: TextButton? = nil
 
 local isGameOverVisible = false
 local isRequestingRespawn = false
+local isRequestingRevive = false
 local lastClickTime = 0
 local diedConnection: RBXScriptConnection? = nil
 local spectateIndex = 1
@@ -154,6 +157,72 @@ local function triggerRespawnRequest()
 	end)
 end
 
+-- 부활 버튼 상태: 서버가 정한 플레이어 어트리뷰트 ReviveMode로 결정
+-- "Real" = 실제 결제, "StudioFake" = Studio 테스트(결제 없음), 그 외 = 상품 미설정
+local REVIVE_LABEL = "50 Robux로 부활"
+
+local function refreshReviveButton()
+	local btn = reviveButton
+	if not btn then
+		return
+	end
+	local mode = player:GetAttribute("ReviveMode")
+	if mode == "Real" then
+		btn.Active = not isRequestingRevive
+		btn.AutoButtonColor = not isRequestingRevive
+		btn.BackgroundColor3 = Color3.fromRGB(46, 120, 74)
+		btn.Text = isRequestingRevive and "결제 진행 중..." or REVIVE_LABEL
+	elseif mode == "StudioFake" then
+		btn.Active = not isRequestingRevive
+		btn.AutoButtonColor = not isRequestingRevive
+		btn.BackgroundColor3 = Color3.fromRGB(46, 120, 74)
+		btn.Text = isRequestingRevive and "부활 중..." or "부활 (Studio 테스트)"
+	else
+		btn.Active = false
+		btn.AutoButtonColor = false
+		btn.BackgroundColor3 = Color3.fromRGB(70, 72, 78)
+		btn.Text = REVIVE_LABEL .. " (상품 미설정)"
+	end
+end
+
+local function getReviveRemote(): RemoteEvent?
+	local remotes = ReplicatedStorage:WaitForChild("Remotes", 8)
+	local remote = remotes and remotes:WaitForChild("RequestRevive", 8)
+	return (remote and remote:IsA("RemoteEvent")) and remote or nil
+end
+
+local function resetReviveRequest()
+	isRequestingRevive = false
+	refreshReviveButton()
+end
+
+local function triggerReviveRequest()
+	if isRequestingRevive or not isGameOverVisible then
+		return
+	end
+	local mode = player:GetAttribute("ReviveMode")
+	if mode ~= "Real" and mode ~= "StudioFake" then
+		return
+	end
+
+	isRequestingRevive = true
+	refreshReviveButton()
+
+	local remote = getReviveRemote()
+	if remote then
+		remote:FireServer()
+	else
+		warn("[GameOverController] RequestRevive를 찾지 못했습니다.")
+	end
+
+	-- 취소/실패해도 버튼이 영구히 잠기지 않도록 안전 타임아웃
+	task.delay(15, function()
+		if isGameOverVisible and isRequestingRevive then
+			resetReviveRequest()
+		end
+	end)
+end
+
 local function buildGameOverGui()
 	if screenGui and screenGui.Parent then
 		return
@@ -269,7 +338,22 @@ local function buildGameOverGui()
 	retryBtn.Active = false
 	retryBtn.Parent = panel
 
-	for _, btn in ipairs({ prevBtn, nextBtn, retryBtn }) do
+	-- 재시작 버튼 자리에 놓는 부활 버튼 (재시작은 계속 숨김)
+	local reviveBtn = Instance.new("TextButton")
+	reviveBtn.Name = "ReviveButton"
+	reviveBtn.Position = UDim2.fromOffset(228, 118)
+	reviveBtn.Size = UDim2.fromOffset(206, 36)
+	reviveBtn.BackgroundColor3 = Color3.fromRGB(46, 120, 74)
+	reviveBtn.BorderSizePixel = 0
+	reviveBtn.Font = Enum.Font.GothamBold
+	reviveBtn.TextSize = 14
+	reviveBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	reviveBtn.TextWrapped = true
+	reviveBtn.Text = REVIVE_LABEL
+	reviveBtn.ZIndex = 12
+	reviveBtn.Parent = panel
+
+	for _, btn in ipairs({ prevBtn, nextBtn, retryBtn, reviveBtn }) do
 		local btnCorner = Instance.new("UICorner")
 		btnCorner.CornerRadius = UDim.new(0, 8)
 		btnCorner.Parent = btn
@@ -284,6 +368,7 @@ local function buildGameOverGui()
 	end)
 
 	retryBtn.MouseButton1Click:Connect(triggerRespawnRequest)
+	reviveBtn.MouseButton1Click:Connect(triggerReviveRequest)
 
 	screenGui = gui
 	subtitleLabel = subtitle
@@ -291,6 +376,8 @@ local function buildGameOverGui()
 	prevButton = prevBtn
 	nextButton = nextBtn
 	retryButton = retryBtn
+	reviveButton = reviveBtn
+	refreshReviveButton()
 end
 
 local function showGameOver()
@@ -301,6 +388,7 @@ local function showGameOver()
 
 	isGameOverVisible = true
 	isRequestingRespawn = false
+	isRequestingRevive = false
 	spectateIndex = 1
 
 	local camera = Workspace.CurrentCamera
@@ -320,6 +408,7 @@ local function showGameOver()
 		end
 	end
 
+	refreshReviveButton()
 	screenGui.Enabled = true
 	unlockMousePointer()
 	updateSpectateCamera()
@@ -328,6 +417,7 @@ end
 local function hideGameOver()
 	isGameOverVisible = false
 	isRequestingRespawn = false
+	isRequestingRevive = false
 	frozenSpectateCFrame = nil
 
 	if screenGui then
@@ -377,6 +467,20 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 end)
 
 buildGameOverGui()
+
+player:GetAttributeChangedSignal("ReviveMode"):Connect(refreshReviveButton)
+
+-- 결제창이 닫혔을 때(취소 포함) 버튼을 풀어 준다. 구매 성공이면 서버가 곧 부활시키므로 잠시 둔다.
+pcall(function()
+	MarketplaceService.PromptProductPurchaseFinished:Connect(function(userId: number, _productId: number, isPurchased: boolean)
+		if userId ~= player.UserId then
+			return
+		end
+		if not isPurchased then
+			resetReviveRequest()
+		end
+	end)
+end)
 
 if player.Character then
 	task.spawn(bindHumanoid, player.Character)

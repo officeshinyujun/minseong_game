@@ -3,9 +3,11 @@ local Workspace = game:GetService("Workspace")
 local MONSTER_NAME = "BlindMonster"
 
 -- 기본값 및 역당 상승량 설정
-local BASE_WALK_SPEED = 14 -- MonsterBrain multiplies this per state (players: walk 10 / sprint 15)
-local SPEED_PER_STATION = 1.2
-local MAX_WALK_SPEED = 32
+-- 이동 속도는 역마다 오르지 않는다: MonsterBrain이 상태별 고정 속도(추격 16 ≈ 플레이어 달리기 15 + 1)를 쓴다.
+-- 난이도는 청력 반경과 타깃 놓치는 시간(LoseTargetTime)으로만 올린다.
+local BASE_LOSE_TARGET_TIME = 2.5
+local LOSE_TIME_PER_STATION = 0.15
+local MAX_LOSE_TARGET_TIME = 4.5
 
 local BASE_HEARING_RADIUS = 55
 local RADIUS_PER_STATION = 6
@@ -30,7 +32,7 @@ local function applyDifficultyToMonster(stationCount: number)
 	currentStationCount = math.max(currentStationCount, safeCount)
 
 	local steps = math.max(0, currentStationCount - 1)
-	local targetSpeed = math.min(MAX_WALK_SPEED, BASE_WALK_SPEED + steps * SPEED_PER_STATION)
+	local targetLoseTime = math.min(MAX_LOSE_TARGET_TIME, BASE_LOSE_TARGET_TIME + steps * LOSE_TIME_PER_STATION)
 	local targetRadius = math.min(MAX_HEARING_RADIUS, BASE_HEARING_RADIUS + steps * RADIUS_PER_STATION)
 
 	local monster = findMonsterModel()
@@ -38,8 +40,8 @@ local function applyDifficultyToMonster(stationCount: number)
 		return
 	end
 
-	-- MonsterBrain owns Humanoid.WalkSpeed; it reads this attribute as its base speed.
-	monster:SetAttribute("BaseSpeed", targetSpeed)
+	-- MonsterBrain owns Humanoid.WalkSpeed (fixed per state); it reads LoseTargetTime and HearingRadius.
+	monster:SetAttribute("LoseTargetTime", targetLoseTime)
 	monster:SetAttribute("StationCount", currentStationCount)
 	monster:SetAttribute("HearingRadius", targetRadius)
 end

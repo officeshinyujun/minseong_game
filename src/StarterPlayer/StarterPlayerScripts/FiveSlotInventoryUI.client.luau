@@ -135,6 +135,41 @@ for i = 1, SLOT_COUNT do
 	table.insert(slots, slotData)
 end
 
+-- 인벤토리가 가득 차서 줍기가 거부되면(서버가 InventoryFullPing을 올림) 잠깐 안내를 띄운다
+local fullToast = Instance.new("TextLabel")
+fullToast.Name = "InventoryFullToast"
+fullToast.AnchorPoint = Vector2.new(0.5, 1)
+fullToast.Position = UDim2.new(0.5, 0, 1, -112)
+fullToast.Size = UDim2.fromOffset(260, 28)
+fullToast.BackgroundColor3 = SLOT_COLOR
+fullToast.BackgroundTransparency = 0.25
+fullToast.BorderSizePixel = 0
+fullToast.Text = "인벤토리가 가득 찼습니다"
+fullToast.TextColor3 = BORDER_SELECTED
+fullToast.TextSize = 14
+fullToast.Font = Enum.Font.GothamMedium
+fullToast.Visible = false
+fullToast.Parent = screenGui
+do
+	local toastCorner = Instance.new("UICorner")
+	toastCorner.CornerRadius = UDim.new(0, 6)
+	toastCorner.Parent = fullToast
+end
+
+local toastToken = 0
+local function showFullToast()
+	toastToken += 1
+	local myToken = toastToken
+	fullToast.Visible = true
+	task.delay(1.6, function()
+		if toastToken == myToken then
+			fullToast.Visible = false
+		end
+	end)
+end
+
+player:GetAttributeChangedSignal("InventoryFullPing"):Connect(showFullToast)
+
 local function refreshVisuals()
 	for _, slot in ipairs(slots) do
 		local isSelected = (selectedIndex == slot.index) and (slot.tool ~= nil)
@@ -144,7 +179,9 @@ local function refreshVisuals()
 		slot.keyLabel.TextColor3 = isSelected and BORDER_SELECTED or MUTED_COLOR
 
 		if slot.tool then
-			slot.nameLabel.Text = slot.tool.Name
+			-- 표시 이름: Attribute DisplayName(한글) 우선, 없으면 Tool.Name
+			local displayName = slot.tool:GetAttribute("DisplayName")
+			slot.nameLabel.Text = (typeof(displayName) == "string" and displayName ~= "") and displayName or slot.tool.Name
 			local qty = slot.tool:GetAttribute("Quantity")
 			if typeof(qty) == "number" and qty > 1 then
 				slot.countLabel.Text = "x" .. tostring(qty)
@@ -230,7 +267,7 @@ local function refreshToolAttrWatchers(tools: { Tool })
 		activeSet[tool] = true
 		if not toolAttrConnections[tool] then
 			toolAttrConnections[tool] = tool.AttributeChanged:Connect(function(attrName: string)
-				if attrName == "Quantity" then
+				if attrName == "Quantity" or attrName == "DisplayName" then
 					scheduleSync()
 				end
 			end)

@@ -15,7 +15,7 @@ local DROP_ROLLOFF_MIN = 8
 local DROP_ROLLOFF_MAX = 80
 
 local MONSTER_MODEL_NAME = "BlindMonster"
-local COIN_NOISE_RADIUS = 120 -- 테스트용으로 넓게 시작 (안정화 후 55~75로 조절)
+local COIN_NOISE_RADIUS = 60 -- 동전 소음 반경 (예전 테스트 값 120에서 정식 값으로 조정)
 local COIN_NOISE_DURATION = 6.0
 
 local consumingTools: { [Tool]: boolean } = {}
@@ -123,6 +123,8 @@ local function spawnThrownCoinVisual(player: Player, tool: Tool)
 	thrownCoin.Anchored = false
 	thrownCoin.CanCollide = true
 	thrownCoin.Massless = false
+	thrownCoin.CanTouch = true
+	thrownCoin.CanQuery = true -- 아이템 Handle은 CanQuery=false 로 만들어지므로 던진 동전만 켠다
 
 	local lookDir = rootPart.CFrame.LookVector
 	local spawnPos = rootPart.Position + Vector3.new(0, 1.5, 0) + lookDir * 2.0
