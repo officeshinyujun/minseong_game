@@ -2,6 +2,8 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 
+local Kit = require(script.Parent:WaitForChild("UiKit") :: ModuleScript)
+
 local player = Players.LocalPlayer
 
 local TOGGLE_KEY = Enum.KeyCode.F
@@ -135,11 +137,7 @@ local function bindToolListeners(tool: Tool?)
 	end)
 end
 
-UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
-	if gameProcessed or input.KeyCode ~= TOGGLE_KEY then
-		return
-	end
-
+local function toggleFlashlight()
 	local now = os.clock()
 	if (now - lastToggleAt) < TOGGLE_COOLDOWN then
 		return
@@ -165,6 +163,19 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 	if remote then
 		remote:FireServer(nextState)
 	end
+end
+
+Kit.actions.toggleFlashlight = toggleFlashlight
+Kit.actions.flashlightState = function(): (boolean, boolean)
+	local equipped = getEquippedFlashlight()
+	return isFlashlightOn, equipped ~= nil and (isFlashlightOn or getBattery(equipped) > 0)
+end
+
+UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
+	if gameProcessed or input.KeyCode ~= TOGGLE_KEY then
+		return
+	end
+	toggleFlashlight()
 end)
 
 local function hookToolDescendants(tool: Tool)

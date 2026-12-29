@@ -3,6 +3,11 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Shared = require(script.Parent:WaitForChild("StanceShared") :: ModuleScript)
+local Kit = require(script.Parent:WaitForChild("UiKit") :: ModuleScript)
+
 local player = Players.LocalPlayer
 local camera = workspace.CurrentCamera
 
@@ -10,24 +15,24 @@ local camera = workspace.CurrentCamera
 local CROUCH_ATTR = "IsCrouching"
 local SPRINT_ATTR = "IsSprinting"
 
--- 애니메이션 ID (R6 적용 완료)
-local CROUCH_ANIMATION_ID = "rbxassetid://135768231679979"
-local SPRINT_ANIMATION_ID = "rbxassetid://74786975960674"
-local FADE_TIME = 0.15
+-- 자세 애니메이션은 StanceAnimator(절차적 포즈)가 담당한다. 여기서는 Animation 에셋을 재생하지 않는다.
 
 -- 이동 속도
 local NORMAL_WALK_SPEED = 10
 local CROUCH_WALK_SPEED = 4.5
 local SPRINT_WALK_SPEED = 15
+-- 둔화 배율: 서버(GlassTrapManager)가 캐릭터에 거는 속성
+local SLOW_ATTR = "SlowMultiplier"
 
 -- 발소리 볼륨
 local NORMAL_FOOTSTEP_VOLUME = 0.5
 local CROUCH_FOOTSTEP_VOLUME = 0
 local SPRINT_FOOTSTEP_VOLUME = 0.9
 
--- 카메라 시점 높이 및 Z축 오프셋 (1인칭 팔·몸통 시야 보정)
-local NORMAL_CAMERA_Y = 0
-local CROUCH_CAMERA_Y = -1.35
+-- 카메라 시점: Humanoid.CameraOffset 의 "유일한 작성자"는 이 스크립트다.
+--   최종 오프셋 = StanceShared.eyeOffset(앉은 머리 이동량; 포즈와 같은 CROUCH_DROP 사용)
+--               + (0, 0, FIRST_PERSON_Z_OFFSET) + StanceShared.bobOffset(FirstPersonController가 계산)
+-- 1인칭 팔·몸통 시야 보정용 Z축 오프셋
 local FIRST_PERSON_Z_OFFSET = -0.25 -- 몸 안이 비치면 -0.35 ~ -0.6 사이로 조절
 
 -- 1인칭에서 보이게 할 R6 부위 (Head와 일반 악세사리는 숨김)
@@ -44,71 +49,42 @@ local NORMAL_FOV = 70
 local SPRINT_FOV = 80
 local FOV_TWEEN_INFO = TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
--- 카메라 흔들림(Head Bobbing) 강도 및 속도
-local BOB_CONFIG = {
-	walk = { speed = 8.5, x = 0.08, y = 0.12 },
-	crouch = { speed = 5.5, x = 0.05, y = 0.07 },
-	sprint = { speed = 13.5, x = 0.16, y = 0.24 },
-}
-
--- 애니메이션 재생 속도 보정
-local IDLE_CROUCH_SPEED = 0.25
-local MIN_MOVE_SPEED = 0.7
-local MAX_MOVE_SPEED = 1.45
-local SPEED_EPSILON = 0.03
-
 local isCrouching = false
 local isSprinting = false
 
-local crouchTrack: AnimationTrack? = nil
-local sprintTrack: AnimationTrack? = nil
-local lastCrouchSpeed: number? = nil
-local lastSprintSpeed: number? = nil
 local activeFovTween: Tween? = nil
 
--- 카메라 보간 상태
-local bobTimer = 0
-local currentBaseY = NORMAL_CAMERA_Y
-local currentBobOffset = Vector3.zero
+-- 서버 복제용 RemoteEvent (ReplicatedStorage.Remotes.StanceChanged, StanceServer가 생성)
+local stanceRemote: RemoteEvent? = nil
+local lastSentStance = "Stand"
 
-local function stopAndDestroyTrack(track: AnimationTrack?)
-	if not track then
-		return
+local function currentStance(): string
+	if isCrouching then
+		return "Crouch"
+	elseif isSprinting then
+		return "Sprint"
 	end
-	pcall(function()
-		if track.IsPlaying then
-			track:Stop(FADE_TIME)
-		end
-		track:Destroy()
-	end)
+	return "Stand"
 end
 
-local function loadAnimationTrack(humanoid: Humanoid, animId: string): AnimationTrack?
-	if animId == "" or animId == "rbxassetid://0" then
-		return nil
+-- 자세가 바뀔 때마다 서버에 알린다 (서버는 캐릭터 Attribute "Stance" 로 복제)
+local function sendStance()
+	local stance = currentStance()
+	Shared.localStance = stance
+	if stanceRemote and stance ~= lastSentStance then
+		lastSentStance = stance
+		stanceRemote:FireServer(stance)
 	end
-
-	local animator = humanoid:FindFirstChildOfClass("Animator")
-	if not animator then
-		animator = Instance.new("Animator")
-		animator.Parent = humanoid
-	end
-
-	local anim = Instance.new("Animation")
-	anim.AnimationId = animId
-
-	local ok, track = pcall(function()
-		return animator:LoadAnimation(anim)
-	end)
-	anim:Destroy()
-
-	if ok and track then
-		track.Looped = true
-		track.Priority = Enum.AnimationPriority.Action
-		return track
-	end
-	return nil
 end
+
+task.spawn(function()
+	local remotes = ReplicatedStorage:WaitForChild("Remotes", 30)
+	local remote = remotes and remotes:WaitForChild("StanceChanged", 30)
+	if remote and remote:IsA("RemoteEvent") then
+		stanceRemote = remote
+		sendStance() -- 연결되기 전에 바뀐 자세가 있으면 동기화
+	end
+end)
 
 local function updateFirstPersonBody(character: Model)
 	for _, child in ipairs(character:GetChildren()) do
@@ -176,54 +152,40 @@ end
 
 local function applyState(character: Model?)
 	syncAttributes(character)
+	sendStance()
 
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	if humanoid and humanoid.Health > 0 then
+	if character and humanoid and humanoid.Health > 0 then
+		local speed = NORMAL_WALK_SPEED
 		if isCrouching then
-			humanoid.WalkSpeed = CROUCH_WALK_SPEED
+			speed = CROUCH_WALK_SPEED
 		elseif isSprinting then
-			humanoid.WalkSpeed = SPRINT_WALK_SPEED
-		else
-			humanoid.WalkSpeed = NORMAL_WALK_SPEED
+			speed = SPRINT_WALK_SPEED
 		end
+		humanoid.WalkSpeed = speed * (character:GetAttribute(SLOW_ATTR) or 1)
 	end
 
 	local moving = getMoveMetrics(character)
 	updateFov(moving)
-
-	-- 앉기 애니메이션
-	if crouchTrack then
-		if isCrouching then
-			if not crouchTrack.IsPlaying then
-				crouchTrack:Play(FADE_TIME)
-			end
-		else
-			lastCrouchSpeed = nil
-			if crouchTrack.IsPlaying then
-				crouchTrack:Stop(FADE_TIME)
-			end
-		end
-	end
-
-	-- 뛰기 애니메이션 (실제 이동 중일 때만)
-	if sprintTrack then
-		if isSprinting and not isCrouching and moving then
-			if not sprintTrack.IsPlaying then
-				sprintTrack:Play(FADE_TIME)
-			end
-		else
-			lastSprintSpeed = nil
-			if sprintTrack.IsPlaying then
-				sprintTrack:Stop(FADE_TIME)
-			end
-		end
-	end
 end
 
-local function updateFrame(character: Model, dt: number)
-	local humanoid = character:FindFirstChildOfClass("Humanoid")
-	local rootPart = character:FindFirstChild("HumanoidRootPart")
-	if not (humanoid and rootPart and rootPart:IsA("BasePart")) then
+local function resetStanceState()
+	isCrouching = false
+	isSprinting = false
+	Shared.localStance = "Stand"
+	lastSentStance = "Stand" -- 서버가 리스폰/사망 시 Stand 로 리셋하므로 재전송 불필요
+	Shared.localWeights.crouch = 0
+	Shared.localWeights.sprint = 0
+end
+
+local wasSprintFov = false
+
+-- 매 프레임: 발소리 볼륨, 1인칭 몸 표시, 자세 가중치 보간, 카메라 오프셋(유일한 작성자)
+local function updateFrame(dt: number)
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+	if not (character and humanoid and humanoid.Health > 0 and rootPart and rootPart:IsA("BasePart")) then
 		return
 	end
 
@@ -244,114 +206,77 @@ local function updateFrame(character: Model, dt: number)
 		end
 	end
 
-	-- 3. 앉기 / 뛰기 애니메이션 속도 및 재생 보정
-	if crouchTrack and isCrouching then
-		local targetSpeed = moving
-			and math.clamp(effectiveSpeed / math.max(0.1, CROUCH_WALK_SPEED), MIN_MOVE_SPEED, MAX_MOVE_SPEED)
-			or IDLE_CROUCH_SPEED
-
-		if lastCrouchSpeed == nil or math.abs(targetSpeed - lastCrouchSpeed) >= SPEED_EPSILON then
-			pcall(function()
-				crouchTrack:AdjustSpeed(targetSpeed)
-			end)
-			lastCrouchSpeed = targetSpeed
-		end
+	-- 3. 달리기 시작/정지에 맞춰 FOV 갱신
+	local sprintFov = isSprinting and not isCrouching and moving
+	if sprintFov ~= wasSprintFov then
+		wasSprintFov = sprintFov
+		updateFov(moving)
 	end
 
-	if sprintTrack then
-		local shouldSprintAnim = isSprinting and not isCrouching and moving
-		if shouldSprintAnim then
-			if not sprintTrack.IsPlaying then
-				sprintTrack:Play(FADE_TIME)
-				updateFov(true)
-			end
-			local targetSpeed = math.clamp(effectiveSpeed / math.max(0.1, SPRINT_WALK_SPEED), MIN_MOVE_SPEED, MAX_MOVE_SPEED)
-			if lastSprintSpeed == nil or math.abs(targetSpeed - lastSprintSpeed) >= SPEED_EPSILON then
-				pcall(function()
-					sprintTrack:AdjustSpeed(targetSpeed)
-				end)
-				lastSprintSpeed = targetSpeed
-			end
-		elseif sprintTrack.IsPlaying then
-			lastSprintSpeed = nil
-			sprintTrack:Stop(FADE_TIME)
-			updateFov(false)
-		end
-	end
+	-- 4. 자세 가중치 보간 (포즈와 카메라가 같은 값을 쓴다)
+	Shared.localStance = currentStance()
+	local weights = Shared.localWeights
+	Shared.stepWeights(weights, Shared.localStance, moving and effectiveSpeed > Shared.SPRINT_MIN_SPEED, dt)
 
-	-- 4. 카메라 시점 낮춤 + 흔들림(Head Bobbing) + Z축 오프셋
-	local targetBaseY = isCrouching and CROUCH_CAMERA_Y or NORMAL_CAMERA_Y
-	local alpha = math.clamp(dt * 10, 0, 1)
-	currentBaseY = currentBaseY + (targetBaseY - currentBaseY) * alpha
-
-	local targetBob = Vector3.zero
-	if moving and humanoid.FloorMaterial ~= Enum.Material.Air then
-		local cfg = isCrouching and BOB_CONFIG.crouch or (isSprinting and BOB_CONFIG.sprint or BOB_CONFIG.walk)
-		bobTimer = bobTimer + dt * cfg.speed
-		targetBob = Vector3.new(
-			math.cos(bobTimer * 0.5) * cfg.x,
-			math.sin(bobTimer) * cfg.y,
-			0
-		)
-	else
-		bobTimer = 0
-	end
-
-	currentBobOffset = currentBobOffset:Lerp(targetBob, math.clamp(dt * 12, 0, 1))
-	humanoid.CameraOffset = Vector3.new(
-		currentBobOffset.X,
-		currentBaseY + currentBobOffset.Y,
-		FIRST_PERSON_Z_OFFSET
-	)
+	-- 5. 카메라 오프셋: 앉은 머리 이동량 + 1인칭 Z 보정 + 헤드밥
+	local eye = Shared.eyeOffset(weights.crouch, weights.sprint)
+	humanoid.CameraOffset = eye + Vector3.new(0, 0, FIRST_PERSON_Z_OFFSET) + Shared.bobOffset
 end
 
 local function bindCharacter(character: Model)
-	stopAndDestroyTrack(crouchTrack)
-	stopAndDestroyTrack(sprintTrack)
-	crouchTrack = nil
-	sprintTrack = nil
-	lastCrouchSpeed = nil
-	lastSprintSpeed = nil
-	bobTimer = 0
-	currentBaseY = NORMAL_CAMERA_Y
-	currentBobOffset = Vector3.zero
+	resetStanceState()
+	wasSprintFov = false
 
 	local humanoid = character:WaitForChild("Humanoid") :: Humanoid
 	character:WaitForChild("HumanoidRootPart")
 
-	crouchTrack = loadAnimationTrack(humanoid, CROUCH_ANIMATION_ID)
-	sprintTrack = loadAnimationTrack(humanoid, SPRINT_ANIMATION_ID)
-
-	isCrouching = false
-	isSprinting = false
+	humanoid.CameraOffset = Vector3.zero
 	applyState(character)
-
-	local conn: RBXScriptConnection?
-	conn = RunService.RenderStepped:Connect(function(dt: number)
-		if not character.Parent then
-			if conn then
-				conn:Disconnect()
-			end
-			return
-		end
-		updateFrame(character, dt)
+	character:GetAttributeChangedSignal(SLOW_ATTR):Connect(function()
+		applyState(character)
 	end)
 
 	humanoid.Died:Connect(function()
-		if conn then
-			conn:Disconnect()
-		end
 		if activeFovTween then
 			activeFovTween:Cancel()
 			activeFovTween = nil
 		end
-		isCrouching = false
-		isSprinting = false
-		stopAndDestroyTrack(crouchTrack)
-		stopAndDestroyTrack(sprintTrack)
-		crouchTrack = nil
-		sprintTrack = nil
+		resetStanceState()
+		humanoid.CameraOffset = Vector3.zero
 	end)
+end
+
+-- 카메라 스크립트(RenderPriority.Camera = 200)가 CameraOffset 을 읽기 전에 써야 하므로 그 직전에 바인드.
+-- FirstPersonController 의 헤드밥(Camera - 2)이 먼저 계산되어 Shared.bobOffset 에 들어온다.
+RunService:BindToRenderStep("StanceCameraOffset", Enum.RenderPriority.Camera.Value - 1, updateFrame)
+
+local function toggleCrouch()
+	isCrouching = not isCrouching
+	if isCrouching then
+		isSprinting = false
+	end
+	applyState(player.Character)
+end
+
+local function startSprint()
+	isCrouching = false
+	isSprinting = true
+	applyState(player.Character)
+end
+
+local function stopSprint()
+	isSprinting = false
+	applyState(player.Character)
+end
+
+-- 터치 버튼은 달리기도 토글
+Kit.actions.toggleCrouch = toggleCrouch
+Kit.actions.toggleSprint = function()
+	if isSprinting then
+		stopSprint()
+	else
+		startSprint()
+	end
 end
 
 UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
@@ -360,15 +285,9 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 	end
 
 	if input.KeyCode == Enum.KeyCode.C then
-		isCrouching = not isCrouching
-		if isCrouching then
-			isSprinting = false
-		end
-		applyState(player.Character)
+		toggleCrouch()
 	elseif input.KeyCode == Enum.KeyCode.LeftShift then
-		isCrouching = false
-		isSprinting = true
-		applyState(player.Character)
+		startSprint()
 	end
 end)
 
@@ -378,8 +297,7 @@ UserInputService.InputEnded:Connect(function(input: InputObject, gameProcessed: 
 	end
 
 	if input.KeyCode == Enum.KeyCode.LeftShift and isSprinting then
-		isSprinting = false
-		applyState(player.Character)
+		stopSprint()
 	end
 end)
 

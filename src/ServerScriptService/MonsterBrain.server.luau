@@ -7,13 +7,22 @@
 --               A louder/closer sound re-targets. Gives up after INVESTIGATE_TIMEOUT.
 --   LOOK_AROUND On arrival: stands and sweeps left/right while listening. Any new audible
 --               sound interrupts it. Afterwards -> IDLE.
---   CHASE       MonsterDetectionServer Alerted + TargetUserId, or its own line of sight.
---               Attacks within ATTACK_DISTANCE. Lost target -> INVESTIGATE last known spot.
+--   CHASE       MonsterDetectionServer Alerted + TargetUserId, its own line of sight, or a
+--               heard player SHOUT (ShoutId/ShoutPos/ShoutUserId/ShoutRadius attrs from the voice
+--               script). Attacks within ATTACK_DISTANCE. Lost target -> INVESTIGATE last known spot.
+--   EXECUTING   Model attr ExecutingUntil (MonsterCatchServer) is in the future: stands still facing
+--               ExecutePos, hears nothing. When it ends -> IDLE.
+--   STUNNED     Model attr StunnedUntil (Workspace server time, written by the flashbang script)
+--               is in the future: stands still, deaf and blind (noises, shouts and coin lures
+--               arriving during the stun are discarded, not queued). When it ends -> INVESTIGATE
+--               the spot where it was stunned (never snaps to a player).
 --
 -- Hearing is computed here every SENSE_INTERVAL from each player's velocity (the client-set
 -- IsSprinting/IsCrouching attributes do not replicate, they are only honoured if they ever do),
 -- plus NoiseEvent(pos, radius) and the NoisePos/NoiseId coin lure from CoinConsumeServer.
--- Walking speed = model attribute BaseSpeed (written by MonsterEscalationServer) x SPEED_MULT.
+-- Walking speed is a fixed per-state constant (STATE_SPEED), it does NOT scale with the station:
+-- chase is only just above the player's sprint (15); escalation lives in hearing radius etc.
+-- Model attr IsRunning (bool) is true while INVESTIGATE/CHASE actually moves (for MonsterAnimate).
 --
 -- MonsterSpawnGate drives three model attributes that this script obeys:
 --   Dormant (true)  parked, does nothing at all (first station / while the train is in the tunnel)
@@ -58,15 +67,22 @@ local MAX_QUEUED_SOUNDS = 16
 local SIGHT_RANGE = 14
 local SIGHT_DOT = 0.6
 local PROXIMITY_RANGE = 5
-local CHASE_LOSE_TIME = 2.5
+local CHASE_LOSE_TIME = 2.5 -- default; MonsterEscalationServer overrides via model attr LoseTargetTime
+local SHOUT_TRACK_TIME = 4 -- after identifying a shouter it knows where they are for this long
 local ATTACK_DISTANCE = 2.6 -- stops this close to its prey; MonsterCatchServer kills on contact
 local HEARING_RAMP_SECONDS = 70 -- after the grace period hearing grows from RAMP_START to full
 local HEARING_RAMP_START = 0.4
 
 -- Movement
-local DEFAULT_BASE_SPEED = 14
-local SPEED_MULT = { IDLE = 0.5, INVESTIGATE = 0.85, LOOK_AROUND = 0, CHASE = 1.15 }
-local CHASE_MAX_SPEED = 19 -- final chase WalkSpeed cap, whatever BaseSpeed is (old ChaseAI value)
+-- player speeds: walk 10 / crouch 4.5 / sprint 15
+local CHASE_SPEED = 16 -- ~player sprint + 1 (tunable)
+local INVESTIGATE_SPEED = 15 -- runs to a heard sound (~player sprint, tunable)
+local IDLE_SPEED = 7
+local STATE_SPEED = { IDLE = IDLE_SPEED, INVESTIGATE = INVESTIGATE_SPEED, LOOK_AROUND = 0, CHASE = CHASE_SPEED, STUNNED = 0 }
+local RUN_MIN_SPEED = 3 -- horizontal velocity above this counts as moving for IsRunning
+local RUN_HOLD = 0.4 -- IsRunning stays true this long after the last movement (no flicker at corners)
+local STUN_INVESTIGATE_INTENSITY = 0.6
+local ARRIVE_LOOK_DISTANCE = 12 -- path gave up this close to the goal: still look around
 local INVESTIGATE_TIMEOUT = 15
 
 -- Look around / idle
@@ -284,6 +300,14 @@ local function sense(ctl, now: number)
 	local serverNow = Workspace:GetServerTimeNow()
 	local graceUntil = ctl.model:GetAttribute("GraceUntil")
 	local activatedAt = ctl.model:GetAttribute("ActivatedAt")
+	-- a new shout is consumed even during the grace period (then it is simply ignored)
+	local shoutPos, shoutUserId, shoutRadius = nil, nil, nil
+	local shoutId = ctl.model:GetAttribute("ShoutId")
+	if shoutId ~= ctl.lastShoutId then
+		ctl.lastShoutId = shoutId
+		shoutPos, shoutUserId, shoutRadius =
+			ctl.model:GetAttribute("ShoutPos"), ctl.model:GetAttribute("ShoutUserId"), ctl.model:GetAttribute("ShoutRadius")
+	end
 	if typeof(graceUntil) == "number" and serverNow < graceUntil then
 		table.clear(ctl.sounds)
 		return
@@ -293,11 +317,25 @@ local function sense(ctl, now: number)
 		ctl.hearingMult *= HEARING_RAMP_START + (1 - HEARING_RAMP_START) * ramp
 	end
 
+	-- shout: if it is audible (same muffling model as footsteps) the monster identifies the shouter
+	if typeof(shoutPos) == "Vector3" and typeof(shoutUserId) == "number" and typeof(shoutRadius) == "number" then
+		for _, p in players do -- `players` already excludes dead and InTrain players
+			if p.player.UserId == shoutUserId and hear(ctl, shoutPos, shoutRadius, false) then
+				if ctl.state ~= "CHASE" or ctl.targetUserId == shoutUserId then
+					beginChase(ctl, p, "shout")
+					ctl.shoutTrackUntil = now + SHOUT_TRACK_TIME
+				end
+				break
+			end
+		end
+	end
+
 	local alerted = ctl.model:GetAttribute("Alerted") == true
 	local detectedId = ctl.model:GetAttribute("TargetUserId")
 	local seen, seenDist = nil, math.huge
 	for _, p in players do
 		local spotted = (alerted and p.player.UserId == detectedId) or canSee(ctl, p)
+			or (ctl.state == "CHASE" and p.player.UserId == ctl.targetUserId and now < ctl.shoutTrackUntil)
 		local dist = (p.root.Position - ctl.root.Position).Magnitude
 		if spotted and ctl.state == "CHASE" and p.player.UserId == ctl.targetUserId then
 			ctl.lastSeenAt, ctl.lastKnown = now, p.root.Position
@@ -360,7 +398,11 @@ function STATE_STEP.INVESTIGATE(ctl, now: number)
 	if result == "arrived" then
 		enterLook(ctl, "arrived")
 	elseif result == "failed" then
-		enterIdle(ctl, "no path")
+		if flatDist(ctl.root.Position, ctl.goal) <= ARRIVE_LOOK_DISTANCE then
+			enterLook(ctl, "stopped near goal") -- e.g. a thrown coin it cannot quite reach
+		else
+			enterIdle(ctl, "no path")
+		end
 	elseif now > ctl.investigateUntil then
 		enterLook(ctl, "timeout")
 	end
@@ -374,6 +416,13 @@ function STATE_STEP.LOOK_AROUND(ctl, now: number)
 	end
 end
 
+function STATE_STEP.STUNNED() end -- handled in step()
+
+local function loseTime(ctl): number
+	local v = ctl.model:GetAttribute("LoseTargetTime")
+	return if typeof(v) == "number" then math.clamp(v, 1, 6) else CHASE_LOSE_TIME
+end
+
 function STATE_STEP.CHASE(ctl, now: number)
 	local player = Players:GetPlayerByUserId(ctl.targetUserId)
 	local char = player and player.Character
@@ -382,7 +431,7 @@ function STATE_STEP.CHASE(ctl, now: number)
 	if
 		not (humanoid and root and humanoid.Health > 0)
 		or char:GetAttribute("InTrain") == true
-		or now - ctl.lastSeenAt > CHASE_LOSE_TIME
+		or now - ctl.lastSeenAt > loseTime(ctl)
 	then
 		beginInvestigate(ctl, ctl.lastKnown, ctl.lastKnown, LOST_TARGET_PRIORITY, "lost target")
 		return
@@ -445,9 +494,6 @@ local function setupBody(ctl)
 	else
 		pcall(root.SetNetworkOwner, root, nil)
 	end
-	if ctl.model:GetAttribute("BaseSpeed") == nil then
-		ctl.model:SetAttribute("BaseSpeed", DEFAULT_BASE_SPEED)
-	end
 end
 
 -- Re-resolves Humanoid/root if they were replaced (respawn). Returns true when usable.
@@ -465,6 +511,12 @@ local function refreshParts(ctl): boolean
 	return humanoid.Health > 0
 end
 
+local function setRunning(ctl, on: boolean)
+	if ctl.model:GetAttribute("IsRunning") ~= on then
+		ctl.model:SetAttribute("IsRunning", on)
+	end
+end
+
 local function step(ctl, dt: number)
 	if not refreshParts(ctl) then
 		ctl.ready = false
@@ -472,6 +524,7 @@ local function step(ctl, dt: number)
 	end
 	if ctl.model:GetAttribute("Dormant") == true then
 		ctl.ready = false -- on release it starts over in IDLE
+		ctl.lastShoutId = ctl.model:GetAttribute("ShoutId") -- shouts made while parked are not replayed
 		return
 	end
 	local now = os.clock()
@@ -479,13 +532,69 @@ local function step(ctl, dt: number)
 		ctl.ready, ctl.senseAcc = true, SENSE_INTERVAL
 		enterIdle(ctl, "ready")
 	end
-	local base = ctl.model:GetAttribute("BaseSpeed")
-	local speed = (if typeof(base) == "number" then base else DEFAULT_BASE_SPEED) * SPEED_MULT[ctl.state]
-	if ctl.state == "CHASE" then
-		speed = math.min(speed, CHASE_MAX_SPEED)
+
+	-- execution (MonsterCatchServer): stand still facing the victim, hear nothing
+	local executingUntil = ctl.model:GetAttribute("ExecutingUntil")
+	if typeof(executingUntil) == "number" and Workspace:GetServerTimeNow() < executingUntil then
+		if not ctl.executing then
+			ctl.executing = true
+			stop(ctl)
+			setTurning(ctl, false)
+			local victim = ctl.model:GetAttribute("ExecutePos")
+			if typeof(victim) == "Vector3" then
+				local pos = ctl.root.Position
+				local look = Vector3.new(victim.X, pos.Y, victim.Z)
+				if (look - pos).Magnitude > 0.1 then
+					ctl.root.CFrame = CFrame.lookAt(pos, look)
+				end
+			end
+			ctl.root.AssemblyLinearVelocity = Vector3.zero
+		end
+		table.clear(ctl.sounds)
+		ctl.lastShoutId = ctl.model:GetAttribute("ShoutId")
+		ctl.lastNoiseId = ctl.model:GetAttribute("NoiseId")
+		ctl.humanoid.WalkSpeed = 0
+		setRunning(ctl, false)
+		return
+	elseif ctl.executing then
+		ctl.executing = false
+		enterIdle(ctl, "execution done")
 	end
+
+	-- stun (flashbang): stand still, deaf and blind until StunnedUntil, then go look at the stun spot
+	local stunnedUntil = ctl.model:GetAttribute("StunnedUntil")
+	if typeof(stunnedUntil) == "number" and Workspace:GetServerTimeNow() < stunnedUntil then
+		if ctl.state ~= "STUNNED" then
+			ctl.stunPos = ctl.root.Position
+			setState(ctl, "STUNNED", "flashbang")
+			stop(ctl)
+			setTurning(ctl, false)
+		end
+		table.clear(ctl.sounds)
+		ctl.lastShoutId = ctl.model:GetAttribute("ShoutId") -- nothing heard while stunned is replayed
+		ctl.lastNoiseId = ctl.model:GetAttribute("NoiseId")
+		if ctl.humanoid.WalkSpeed ~= 0 then
+			ctl.humanoid.WalkSpeed = 0
+		end
+		setRunning(ctl, false)
+		return
+	elseif ctl.state == "STUNNED" then
+		local spot = ctl.stunPos or ctl.root.Position
+		ctl.stunPos = nil
+		beginInvestigate(ctl, spot, spot, STUN_INVESTIGATE_INTENSITY, "stun ended")
+	end
+
+	local speed = STATE_SPEED[ctl.state]
 	if math.abs(ctl.humanoid.WalkSpeed - speed) > 0.01 then
 		ctl.humanoid.WalkSpeed = speed
+	end
+	if ctl.state == "INVESTIGATE" or ctl.state == "CHASE" then
+		if flat(ctl.root.AssemblyLinearVelocity).Magnitude > RUN_MIN_SPEED then
+			ctl.runUntil = now + RUN_HOLD
+		end
+		setRunning(ctl, now < ctl.runUntil)
+	else
+		setRunning(ctl, false)
 	end
 	ctl.senseAcc += dt
 	if ctl.senseAcc >= SENSE_INTERVAL then
@@ -524,7 +633,8 @@ local function register(inst: Instance)
 		model = inst, alive = true, ready = false, state = "IDLE", stateAt = 0,
 		sounds = {}, exclude = { inst }, moveParams = Nav.makeParams({ inst }), hearingMult = 1,
 		pathId = 0, lastPathAt = 0, stuckCount = 0, wpIndex = 1, progressAt = 0,
-		lastSeenAt = 0, forcePathUntil = 0, senseAcc = 0,
+		lastSeenAt = 0, forcePathUntil = 0, senseAcc = 0, shoutTrackUntil = 0, runUntil = 0,
+		lastShoutId = inst:GetAttribute("ShoutId"),
 		lastNoiseId = inst:GetAttribute("NoiseId"),
 		airborne = setmetatable({}, { __mode = "k" }), -- [Player] = airborne last sample
 	}

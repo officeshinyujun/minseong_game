@@ -2,6 +2,8 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
+local Kit = require(script.Parent:WaitForChild("UiKit") :: ModuleScript)
+
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local camera = workspace.CurrentCamera
@@ -20,6 +22,7 @@ screenGui.ResetOnSpawn = false
 screenGui.IgnoreGuiInset = true -- 상단바 오프셋 무시하고 진짜 화면 정중앙에 배치
 screenGui.DisplayOrder = 50
 screenGui.Parent = playerGui
+Kit.bindHud(screenGui)
 
 local dotFrame = Instance.new("Frame")
 dotFrame.Name = "CenterDot"
@@ -73,7 +76,8 @@ local function setCursorIconHidden(hidden: boolean)
 end
 
 RunService.RenderStepped:Connect(function()
-	local firstPerson = isFirstPerson()
+	-- 로비/하는 법 창이 열려 있으면 점을 숨기고 커서를 보여 준다 (UiKit.setWindow)
+	local firstPerson = isFirstPerson() and player:GetAttribute("UiWindowOpen") ~= true
 	dotFrame.Visible = firstPerson
 
 	if firstPerson ~= lastFirstPersonState then

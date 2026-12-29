@@ -26,6 +26,9 @@ TEX_PATH = os.path.join(ROOT, "assets", "export", "Monster_Painted_Texture.png")
 PREVIEW_FRONT = os.path.join(ROOT, "assets", "preview", "monster_painted_front.png")
 PREVIEW_SIDE = os.path.join(ROOT, "assets", "preview", "monster_painted_34.png")
 PREVIEW_FACE = os.path.join(ROOT, "assets", "preview", "monster_painted_face.png")
+PREVIEW_STUN = os.path.join(ROOT, "assets", "preview", "monster_painted_stun.png")
+PREVIEW_STUN_SIDE = os.path.join(ROOT, "assets", "preview", "monster_painted_stun_side.png")
+PREVIEW_CHASE = os.path.join(ROOT, "assets", "preview", "monster_painted_chase.png")
 
 TEX_SIZE = 512
 TRI_BUDGET = 16000
@@ -41,6 +44,8 @@ BODY, SPIKE, HEAD, EAR = 0, 1, 2, 3
 HEAD_CENTER = Vector((0.0, 7.0, 2.3))      # pre-scale Roblox coordinates
 HEAD_RADII = (0.42, 0.72, 0.55)
 INFO = {}                                    # final-space data the painter needs (filled by build_mesh)
+JOINTS_PRE = {}                              # pre-scale joint positions (shoulders, elbows, neck, hips, knees, toes)
+HIP_Y, FOOT_TOP_Y = 3.9, 0.55                # pre-scale: legs stretch between these two heights to reach the floor
 
 
 # ----------------------------------------------------------------------------- geometry helpers
@@ -168,45 +173,74 @@ def thumb(ob, base, s):
     spike(ob, p2, p2 + Vector((-s * 0.08, -0.32, 0.18)), 0.036, sides=4, jitter=0.0)
 
 
+PIECE_FUSE_TRIS = {"Body": 3200, "ArmL": 800, "ArmR": 800, "ForearmL": 1300, "ForearmR": 1300,
+                   "LegL": 500, "LegR": 500, "ShinL": 900, "ShinR": 900}
+PIECE_NAMES = ("Body", "Head", "ArmL", "ArmR", "ForearmL", "ForearmR", "LegL", "LegR", "ShinL", "ShinR")
+LEG_PIECES = ("LegL", "LegR", "ShinL", "ShinR")
+
+
+def stretch_leg_y(y, drop):
+    """Pre-scale height -> height after the legs are lengthened by `drop` (hip fixed, whole foot moves down)."""
+    return y - drop * min(max((HIP_Y - y) / (HIP_Y - FOOT_TOP_Y), 0.0), 1.0)
+
+
 def build_mesh():
-    bm = bmesh.new()                        # organic body: gets voxel-remeshed into ONE fused surface
-    ob = bmesh.new()                        # pieces kept as-is: spikes, fingers, head, ears
-    for b in (bm, ob):
-        b.faces.layers.int.new("region")    # create before any face exists (adding later invalidates face refs)
+    """Builds the monster as separate pieces (Body, Head, ArmL/R = shoulder to elbow, ForearmL/R = elbow to
+    fingertips, LegL/R = hip to knee, ShinL/R = knee to toes). Each piece = a "fuse" bmesh (voxel-remeshed into one smooth surface) + a "keep" bmesh
+    (spikes, fingers, head, ears: left as-is so thin parts survive). Everything stays in world space for now so
+    the texture can be painted from positions; origins are moved to the joints later (place_origins)."""
+    parts = {n: (bmesh.new(), bmesh.new()) for n in PIECE_NAMES}      # name -> (fuse, keep)
+    for fz, kp in parts.values():
+        for b in (fz, kp):
+            b.faces.layers.int.new("region")    # create before any face exists (adding later invalidates face refs)
+    bm, ob = parts["Body"]
 
     for s in (-1, 1):
-        # legs: thigh, knee, shin, ankle, foot
-        hip, knee, ankle, toe = (s * 0.5, 3.9, -0.3), (s * 0.65, 2.1, 0.45), (s * 0.55, 0.4, -0.2), (s * 0.55, 0.0, 0.8)
-        limb(bm, hip, knee, 0.27, 0.20, sides=10, jitter=0.0)
-        limb(bm, knee, ankle, 0.20, 0.12, sides=10, jitter=0.0)
-        limb(bm, ankle, toe, 0.15, 0.07, sides=8, jitter=0.0)
-        joint(bm, hip, 0.36)
-        joint(bm, knee, 0.27)
-        joint(bm, ankle, 0.19)
+        side = "L" if s < 0 else "R"
+        up_f, up_k = parts["Arm" + side]
+        fo_f, fo_k = parts["Forearm" + side]
+        # legs: thigh (LegL/R) | knee, shin, ankle, foot (ShinL/R)
+        th_f = parts["Leg" + side][0]
+        sn_f, sn_k = parts["Shin" + side]
+        hip, knee, ankle, toe = (s * 0.5, HIP_Y, -0.3), (s * 0.65, 2.1, 0.45), (s * 0.55, 0.4, -0.2), (s * 0.55, 0.0, 0.8)
+        JOINTS_PRE["Leg" + side] = Vector(hip)
+        JOINTS_PRE["Shin" + side] = Vector(knee)
+        JOINTS_PRE["Toe" + side] = Vector(toe)
+        limb(th_f, hip, knee, 0.27, 0.20, sides=10, jitter=0.0)
+        limb(sn_f, knee, ankle, 0.20, 0.12, sides=10, jitter=0.0)
+        limb(sn_f, ankle, toe, 0.15, 0.07, sides=8, jitter=0.0)
+        joint(th_f, hip, 0.36)
+        joint(th_f, knee, 0.27)
+        joint(sn_f, knee, 0.27)                                                  # same sphere again: no gap at the knee
+        joint(sn_f, ankle, 0.19)
         for dx in (-0.15, 0.0, 0.15):
-            spike(ob, (s * 0.55 + dx, 0.12, 0.7), (s * 0.55 + dx * 2.2, 0.0, 1.45), 0.07, sides=4)
-        spike(ob, (s * 0.65, 2.1, 0.45), (s * 0.7, 2.25, 1.35), 0.14)
+            spike(sn_k, (s * 0.55 + dx, 0.12, 0.7), (s * 0.55 + dx * 2.2, 0.0, 1.45), 0.07, sides=4)
+        spike(sn_k, knee, (s * 0.7, 2.25, 1.35), 0.14)
 
-        # arms: shoulder, upper arm, elbow, forearm, wrist, palm
+        # arms: shoulder, upper arm, elbow | forearm, wrist, palm, fingers
         sh = (s * 0.8, 6.35, 0.5)
         el = (s * 1.3, 4.3, 0.95 + 0.1 * s)
         wr = (s * 1.15, 2.1, 1.75)
         hand = (s * 1.1, 1.3 if s > 0 else 0.9, 2.0)
-        limb(bm, sh, el, 0.24, 0.17, sides=10, jitter=0.0)
-        limb(bm, el, wr, 0.17, 0.10, sides=10, jitter=0.0)
-        limb(bm, wr, hand, 0.14, 0.09, sides=8, jitter=0.0)
-        joint(bm, sh, 0.37)
-        joint(bm, el, 0.27)
-        joint(bm, wr, 0.17)
-        sphere(bm, hand, (0.22, 0.17, 0.12), BODY, u=9, v=7)                      # palm
-        spike(ob, el, (s * 1.9, 4.6, 0.1), 0.15)
-        spike(ob, sh, (s * 1.7, 7.0, -0.2), 0.2)
+        JOINTS_PRE["Arm" + side] = Vector(sh)
+        JOINTS_PRE["Forearm" + side] = Vector(el)
+        JOINTS_PRE["Hand" + side] = Vector(hand)
+        limb(up_f, sh, el, 0.24, 0.17, sides=10, jitter=0.0)
+        joint(up_f, sh, 0.37)
+        joint(up_f, el, 0.27)
+        limb(fo_f, el, wr, 0.17, 0.10, sides=10, jitter=0.0)
+        limb(fo_f, wr, hand, 0.14, 0.09, sides=8, jitter=0.0)
+        joint(fo_f, el, 0.27)                                                    # same sphere again: no gap when the elbow bends
+        joint(fo_f, wr, 0.17)
+        sphere(fo_f, hand, (0.22, 0.17, 0.12), BODY, u=9, v=7)                   # palm
+        spike(up_k, el, (s * 1.9, 4.6, 0.1), 0.15)
+        spike(up_k, sh, (s * 1.7, 7.0, -0.2), 0.2)
         for k, dx in enumerate((-0.3, -0.1, 0.1, 0.3)):
-            finger(ob, (hand[0] + dx * 0.6, hand[1] - 0.04, hand[2] + 0.04), s, k, 0.8 + 0.1 * k)
-        thumb(ob, (hand[0] - s * 0.18, hand[1] + 0.02, hand[2] - 0.02), s)
+            finger(fo_k, (hand[0] + dx * 0.6, hand[1] - 0.04, hand[2] + 0.04), s, k, 0.8 + 0.1 * k)
+        thumb(fo_k, (hand[0] - s * 0.18, hand[1] + 0.02, hand[2] - 0.02), s)
         for k in (0.25, 0.6):
             base = Vector(el).lerp(Vector(wr), k)
-            spike(ob, base, base + Vector((s * 0.1, -1.4 - k, 0.15)), 0.1)
+            spike(fo_k, base, base + Vector((s * 0.1, -1.4 - k, 0.15)), 0.1)
 
     # pelvis, abdomen, chest (hunched), shoulder hump -- no back spikes
     sphere(bm, (0, 4.1, -0.3), (0.7, 0.45, 0.55), BODY, u=10, v=8)
@@ -222,20 +256,35 @@ def build_mesh():
         for y, z in ((5.2, 0.2), (5.7, 0.4), (6.1, 0.6)):
             spike(ob, (s * 0.5, y, z), (s * 1.05, y - 0.3, z + 0.25), 0.06)
 
-    # neck (two segments, fused with the body), faceless head, big human ears
+    # neck (two segments, fused with the body), faceless head (own piece), big human ears
     limb(bm, (0, 6.5, 0.8), (0, 6.75, 1.5), 0.3, 0.26, sides=10, jitter=0.0)
     limb(bm, (0, 6.7, 1.45), (0, 6.95, 2.0), 0.26, 0.24, sides=10, jitter=0.0)
     joint(bm, (0, 6.72, 1.5), 0.3)
-    sphere(ob, HEAD_CENTER, HEAD_RADII, HEAD, u=14, v=11, jitter=0.02)
+    JOINTS_PRE["Head"] = Vector((0, 6.95, 2.0))              # neck top: the head bows around here
+    hd = parts["Head"][1]
+    sphere(hd, HEAD_CENTER, HEAD_RADII, HEAD, u=14, v=11, jitter=0.02)
     ears = []
     for s in (-1, 1):
         c = HEAD_CENTER + Vector((s * 0.54, 0.12, -0.20))     # outside the skull so the ear is not buried
-        ears.append(human_ear(ob, c, (s * 1.0, -0.15, 0.80), height=1.3, width=0.9))
+        ears.append(human_ear(hd, c, (s * 1.0, -0.15, 0.80), height=1.3, width=0.9))
 
-    # fit: scale, feet on the floor
-    for b in (bm, ob):
+    # the long claws hang lower than the feet: lengthen the legs (only) until the feet share the floor with them
+    lows = {n: min(v.co.y for b in pair for v in b.verts) for n, pair in parts.items()}
+    drop = min(lows[n] for n in LEG_PIECES) - min(lows.values())
+    for n in LEG_PIECES:
+        for b in parts[n]:
+            for v in b.verts:
+                v.co.y = stretch_leg_y(v.co.y, drop)
+    for k, p in JOINTS_PRE.items():
+        if k[:-1] in ("Shin", "Toe"):
+            p.y = stretch_leg_y(p.y, drop)
+    print("LEGS lengthened by %.2f studs" % (drop * HEIGHT_SCALE))
+
+    # fit: scale, lowest point on the floor
+    allb = [b for pair in parts.values() for b in pair]
+    for b in allb:
         bmesh.ops.scale(b, vec=Vector((HEIGHT_SCALE,) * 3), verts=b.verts[:])
-    shift = -min(v.co.y for b in (bm, ob) for v in b.verts)
+    shift = -min(v.co.y for b in allb for v in b.verts)
 
     def fin(p):                                  # pre-scale point -> final Roblox-space point
         return Vector(p) * HEIGHT_SCALE + Vector((0, shift, 0))
@@ -244,55 +293,83 @@ def build_mesh():
     INFO["ears"] = [{"center": fin(e["center"]), "u": e["u"], "v": e["v"], "n": e["n"],
                      "a": e["a"] * HEIGHT_SCALE, "b": e["b"] * HEIGHT_SCALE, "height": e["height"] * HEIGHT_SCALE}
                     for e in ears]
+    INFO["joints"] = {k: fin(v) for k, v in JOINTS_PRE.items()}
 
-    objs = []
-    for name, b in (("MonsterBody", bm), ("MonsterParts", ob)):
-        bmesh.ops.translate(b, vec=Vector((0, shift, 0)), verts=b.verts[:])
-        bmesh.ops.transform(b, matrix=TO_BLENDER, verts=b.verts[:])
-        bmesh.ops.recalc_face_normals(b, faces=b.faces[:])
-        mesh = bpy.data.meshes.new(name)
-        b.to_mesh(mesh)
-        b.free()
-        o = bpy.data.objects.new(name, mesh)
-        bpy.context.scene.collection.objects.link(o)
-        objs.append(o)
-    body, parts = objs
+    objs = {}
+    for name, (fz, kp) in parts.items():
+        made = []
+        for tag_, b in (("fuse", fz), ("keep", kp)):
+            if not b.verts:
+                b.free()
+                continue
+            bmesh.ops.translate(b, vec=Vector((0, shift, 0)), verts=b.verts[:])
+            bmesh.ops.transform(b, matrix=TO_BLENDER, verts=b.verts[:])
+            bmesh.ops.recalc_face_normals(b, faces=b.faces[:])
+            mesh = bpy.data.meshes.new(name + "_" + tag_)
+            b.to_mesh(mesh)
+            b.free()
+            o = bpy.data.objects.new(name + "_" + tag_, mesh)
+            bpy.context.scene.collection.objects.link(o)
+            made.append((tag_, o))
+        objs[name] = made
 
-    # fuse the organic body into one surface, then thin it out
-    bpy.ops.object.select_all(action="DESELECT")
-    body.select_set(True)
-    bpy.context.view_layer.objects.active = body
-    body.data.remesh_voxel_size = VOXEL
-    body.data.remesh_voxel_adaptivity = 0.0
-    bpy.ops.object.voxel_remesh()
-    tri = sum(len(p.vertices) - 2 for p in body.data.polygons)
-    print("BODY TRIS after remesh", tri)
-    dec = body.modifiers.new("dec", "DECIMATE")
-    dec.ratio = min(1.0, BODY_TRI_TARGET / max(tri, 1))
-    bpy.ops.object.modifier_apply(modifier="dec")
-    attr = body.data.attributes.new("region", "INT", "FACE")
-    attr.data.foreach_set("value", [BODY] * len(body.data.polygons))
+    result = []
+    for name, made in objs.items():
+        fused = dict(made).get("fuse")
+        keep = dict(made).get("keep")
+        base = fused or keep
+        if fused is not None:                       # fuse the organic part into one surface, then thin it out
+            bpy.ops.object.select_all(action="DESELECT")
+            fused.select_set(True)
+            bpy.context.view_layer.objects.active = fused
+            fused.data.remesh_voxel_size = VOXEL
+            fused.data.remesh_voxel_adaptivity = 0.0
+            bpy.ops.object.voxel_remesh()
+            tri = sum(len(p.vertices) - 2 for p in fused.data.polygons)
+            print("PIECE", name, "fused tris after remesh", tri)
+            dec = fused.modifiers.new("dec", "DECIMATE")
+            dec.ratio = min(1.0, PIECE_FUSE_TRIS[name] / max(tri, 1))
+            bpy.ops.object.modifier_apply(modifier="dec")
+            if "region" in fused.data.attributes:
+                fused.data.attributes.remove(fused.data.attributes["region"])
+            attr = fused.data.attributes.new("region", "INT", "FACE")
+            attr.data.foreach_set("value", [BODY] * len(fused.data.polygons))
+        if fused is not None and keep is not None:
+            bpy.ops.object.select_all(action="DESELECT")
+            fused.select_set(True)
+            keep.select_set(True)
+            bpy.context.view_layer.objects.active = fused
+            bpy.ops.object.join()
+        base.name = name
+        base.data.name = name
+        bpy.ops.object.select_all(action="DESELECT")
+        base.select_set(True)
+        bpy.context.view_layer.objects.active = base
+        tri_mod = base.modifiers.new("tri", "TRIANGULATE")
+        bpy.ops.object.modifier_apply(modifier="tri")
+        regions = base.data.attributes["region"].data
+        base.data.polygons.foreach_set("use_smooth", [regions[i].value != SPIKE for i in range(len(base.data.polygons))])
+        result.append(base)
+    return result
 
-    bpy.ops.object.select_all(action="DESELECT")
-    for o in (body, parts):
-        o.select_set(True)
-    bpy.context.view_layer.objects.active = body
-    bpy.ops.object.join()
-    obj = body
-    obj.name = "Monster"
-    obj.data.name = "Monster"
-    tri_mod = obj.modifiers.new("tri", "TRIANGULATE")
-    bpy.ops.object.modifier_apply(modifier="tri")
-    regions = obj.data.attributes["region"].data
-    obj.data.polygons.foreach_set("use_smooth", [regions[i].value != SPIKE for i in range(len(obj.data.polygons))])
-    return obj
+
+def place_origins(objs):
+    """Move each piece's origin to its joint (feet-centre for the body) without moving the geometry."""
+    for o in objs:
+        if o.name == "Body":
+            continue
+        j = TO_BLENDER.to_3x3() @ INFO["joints"][o.name]
+        o.data.transform(Matrix.Translation(-j))
+        o.location = j
 
 
 # ----------------------------------------------------------------------------- UV + painted texture
-def unwrap(obj):
+def unwrap(objs):
+    """One shared atlas for every piece: unwrap all objects together in multi-object edit mode."""
     bpy.ops.object.select_all(action="DESELECT")
-    obj.select_set(True)
-    bpy.context.view_layer.objects.active = obj
+    for o in objs:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = objs[0]
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.004)
@@ -333,14 +410,24 @@ def fbm(p, freq, octaves=4):
     return total / norm
 
 
-def rasterise(obj, size):
-    """Interpolate Roblox-space position and face region for every texel."""
-    mesh = obj.data
-    uv = mesh.uv_layers.active.data
-    region_attr = mesh.attributes["region"].data
+def rasterise(objs, size):
+    """Interpolate Roblox-space position and face region for every texel (all pieces share the atlas)."""
     pos = np.zeros((size, size, 3))
     reg = np.zeros((size, size), dtype=int)
     filled = np.zeros((size, size), dtype=bool)
+    for obj in objs:
+        before = filled.copy()
+        own = np.zeros_like(filled)
+        _raster_obj(obj, size, pos, reg, own)
+        print("ATLAS overlap with earlier pieces: %-9s %d texels" % (obj.name, int((own & before).sum())))
+        filled |= own
+    return pos, reg, filled
+
+
+def _raster_obj(obj, size, pos, reg, filled):
+    mesh = obj.data
+    uv = mesh.uv_layers.active.data
+    region_attr = mesh.attributes["region"].data
     for poly in mesh.polygons:
         loops = list(poly.loop_indices)
         uvs = np.array([[uv[l].uv[0] * size, uv[l].uv[1] * size] for l in loops])
@@ -367,7 +454,6 @@ def rasterise(obj, size):
         pos[sl][inside] = p[inside]
         reg[sl][inside] = region_attr[poly.index].value
         filled[sl][inside] = True
-    return pos, reg, filled
 
 
 def lotus(u, v, spacing, hole_r):
@@ -459,8 +545,8 @@ def smudge(img, filled, passes=1):
     return np.clip(img, 0.0, 1.0)
 
 
-def make_texture(obj):
-    pos, reg, filled = rasterise(obj, TEX_SIZE)
+def make_texture(objs):
+    pos, reg, filled = rasterise(objs, TEX_SIZE)
     print("TEXELS FILLED %.1f%%" % (100.0 * filled.mean()))
     img = smudge(paint(pos, reg), filled)
     rgba = np.concatenate([img, np.ones(img.shape[:2] + (1,))], axis=-1)
@@ -472,7 +558,7 @@ def make_texture(obj):
     return image
 
 
-def make_material(obj, image):
+def make_material(objs, image):
     mat = bpy.data.materials.new("Monster_Painted")
     mat.use_nodes = True
     nt = mat.node_tree
@@ -482,7 +568,8 @@ def make_material(obj, image):
     tex.interpolation = "Linear"
     nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
     bsdf.inputs["Roughness"].default_value = 1.0
-    obj.data.materials.append(mat)
+    for obj in objs:
+        obj.data.materials.append(mat)
 
 
 # ----------------------------------------------------------------------------- preview
@@ -512,36 +599,140 @@ def render(path, loc, target, lens=50, res=(900, 1200)):
     sc.collection.objects.unlink(cam)
 
 
+# ----------------------------------------------------------------------------- pose preview
+# The same maths MonsterAnimate.client.luau uses, in Roblox ROOT space (the monster faces -Z there; the
+# authored mesh faces +Z, so authored <-> root is a 180 degree turn about Y).
+FLIP = Matrix(((-1, 0, 0, 0), (0, 1, 0, 0), (0, 0, -1, 0), (0, 0, 0, 1)))
+
+
+def rx(a):
+    return Matrix.Rotation(a, 4, "X")
+
+
+def rz(a):
+    return Matrix.Rotation(a, 4, "Z")
+
+
+def about(j, r):
+    return Matrix.Translation(j) @ r @ Matrix.Translation(-j)
+
+
+def root_joint(name):
+    return FLIP.to_3x3() @ INFO["joints"][name]
+
+
+def pose_matrices(P):
+    """P: body (pitch about the hips; the legs stay planted), head (pitch), and per root-side (+1 = +X,
+    -1 = -X): sh, abd, el."""
+    hips = (root_joint("LegL") + root_joint("LegR")) / 2
+    mb = about(hips, rx(P.get("body", 0.0)))
+    out = {"Body": mb}
+    for leg in LEG_PIECES:
+        out[leg] = Matrix.Identity(4)
+    out["Head"] = mb @ about(root_joint("Head"), rx(P.get("head", 0.0)))
+    for side_name in ("L", "R"):
+        js = root_joint("Arm" + side_name)
+        je = root_joint("Forearm" + side_name)
+        sd = 1 if js.x > 0 else -1
+        arm = mb @ about(js, rx(P["sh"][sd]) @ rz(sd * P["abd"][sd]))
+        out["Arm" + side_name] = arm
+        out["Forearm" + side_name] = arm @ about(je, rx(P["el"][sd]))
+    return out
+
+
+def apply_pose(objs, P):
+    mats = pose_matrices(P)
+    for o in objs:
+        rest = Matrix.Translation(TO_BLENDER.to_3x3() @ INFO["joints"][o.name]) if o.name != "Body" else Matrix.Identity(4)
+        auth_to_b = TO_BLENDER
+        m_auth = FLIP @ mats[o.name] @ FLIP
+        o.matrix_world = auth_to_b @ m_auth @ auth_to_b.inverted() @ rest
+
+
+def pose_point(name, local_auth_point, P):
+    """Where a point (authored final space) of piece `name` ends up, in root space."""
+    return pose_matrices(P)[name] @ (FLIP.to_3x3() @ local_auth_point)
+
+
+def solve_stun(head_pitch, body_pitch):
+    """Grid search the arm angles that put each palm on the outside of the matching ear."""
+    best = {}
+    for side_name in ("L", "R"):
+        palm_auth = INFO["joints"]["Hand" + side_name]
+        js = root_joint("Arm" + side_name)
+        sd = 1 if js.x > 0 else -1
+        for e in INFO["ears"]:
+            ear_root = FLIP.to_3x3() @ e["center"]
+            if (ear_root.x > 0) != (sd > 0):
+                continue
+            n_root = FLIP.to_3x3() @ e["n"]
+            mats = pose_matrices({"body": body_pitch, "head": head_pitch, "sh": {1: 0, -1: 0}, "abd": {1: 0, -1: 0}, "el": {1: 0, -1: 0}})
+            target = mats["Head"] @ ear_root + n_root.normalized() * 0.35
+        res = (1e9, None)
+        for sh in range(0, 151, 5):
+            for abd in range(-20, 76, 5):
+                for el in range(0, 171, 5):
+                    P = {"body": body_pitch, "head": head_pitch,
+                         "sh": {sd: math.radians(sh), -sd: 0.0}, "abd": {sd: math.radians(abd), -sd: 0.0},
+                         "el": {sd: math.radians(el), -sd: 0.0}}
+                    d = (pose_point("Forearm" + side_name, palm_auth, P) - target).length
+                    if d < res[0]:
+                        res = (d, (sh, abd, el))
+        best[sd] = res
+    return best
+
+
 def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sc = bpy.context.scene
     sc.unit_settings.system = "NONE"
     sc.unit_settings.scale_length = 1.0
-    obj = build_mesh()
-    tris = len(obj.data.polygons)
-    print("TRIS Monster", tris)
+    objs = build_mesh()
+    tris = sum(len(o.data.polygons) for o in objs)
+    for o in objs:
+        print("TRIS", o.name, len(o.data.polygons))
+    print("TRIS total", tris)
     assert tris < TRI_BUDGET, "triangle budget exceeded"
-    unwrap(obj)
-    image = make_texture(obj)
-    make_material(obj, image)
+    unwrap(objs)
+    image = make_texture(objs)
+    make_material(objs, image)
+    place_origins(objs)
 
     os.makedirs(os.path.dirname(FBX_PATH), exist_ok=True)
     os.makedirs(os.path.dirname(PREVIEW_FRONT), exist_ok=True)
     bpy.ops.object.select_all(action="DESELECT")
-    obj.select_set(True)
-    bpy.context.view_layer.objects.active = obj
+    for o in objs:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = objs[0]
     bpy.ops.export_scene.fbx(
         filepath=FBX_PATH, use_selection=True, object_types={"MESH"},
         axis_forward="-Z", axis_up="Y", global_scale=1.0,
         apply_unit_scale=True, apply_scale_options="FBX_SCALE_UNITS",
         bake_space_transform=True, mesh_smooth_type="FACE",
         use_mesh_modifiers=True, add_leaf_bones=False, path_mode="COPY", embed_textures=True)
-    print("EXPORTED", FBX_PATH)
+    print("EXPORTED", FBX_PATH, [o.name for o in objs])
     h = INFO["head"]
     # front is Blender -Y; Roblox (x, y, z) is Blender (x, -z, y)
     render(PREVIEW_FRONT, (0.0, -17.0, 4.6), (0.0, 0.0, 4.2), lens=35)
     render(PREVIEW_SIDE, (10.0, -16.0, 4.8), (0.0, 0.3, 4.2), lens=35)
     render(PREVIEW_FACE, (2.2, -h.z - 4.6, h.y + 0.3), (0.0, -h.z, h.y), lens=50, res=(900, 900))
+
+    # pose previews (same angles as MonsterAnimate); stun angles are solved so the palms cover the ears
+    HEAD_BOW, HUNCH = math.radians(-32), math.radians(-20)
+    sol = solve_stun(HEAD_BOW, HUNCH)
+    for sd, (d, ang) in sol.items():
+        print("STUN side", sd, "palm-to-ear error %.2f" % d, "shoulder/abduct/elbow deg", ang)
+    stun = {"body": HUNCH, "head": HEAD_BOW, "sh": {}, "abd": {}, "el": {}}
+    for sd, (d, ang) in sol.items():
+        stun["sh"][sd], stun["abd"][sd], stun["el"][sd] = (math.radians(a) for a in ang)
+    apply_pose(objs, stun)
+    render(PREVIEW_STUN, (0.0, -17.0, 4.6), (0.0, 0.0, 4.2), lens=35)
+    render(PREVIEW_STUN_SIDE, (16.0, 0.0, 4.4), (0.0, 0.0, 4.4), lens=35)
+    chase = {"body": math.radians(-24), "head": math.radians(-10),
+             "sh": {1: math.radians(72), -1: math.radians(52)}, "abd": {1: math.radians(8), -1: math.radians(8)},
+             "el": {1: math.radians(18), -1: math.radians(40)}}
+    apply_pose(objs, chase)
+    render(PREVIEW_CHASE, (10.0, -16.0, 4.8), (0.0, 0.3, 4.2), lens=35)
     print("RENDERED")
 
 

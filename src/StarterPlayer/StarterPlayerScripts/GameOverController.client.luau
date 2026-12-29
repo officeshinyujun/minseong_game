@@ -1,36 +1,30 @@
+local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
+local Kit = require(script.Parent:WaitForChild("UiKit") :: ModuleScript)
+local C, F = Kit.Color, Kit.Font
+
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui") :: PlayerGui
-
-local RESPAWN_EVENT_NAME = "RequestRespawnEvent"
-local RESPAWN_COOLDOWN = 1.0
 
 local screenGui: ScreenGui? = nil
 local subtitleLabel: TextLabel? = nil
 local spectateLabel: TextLabel? = nil
 local prevButton: TextButton? = nil
 local nextButton: TextButton? = nil
-local retryButton: TextButton? = nil
+local reviveButton: TextButton? = nil
 
 local isGameOverVisible = false
-local isRequestingRespawn = false
-local lastClickTime = 0
+local isRequestingRevive = false
 local diedConnection: RBXScriptConnection? = nil
 local spectateIndex = 1
 local frozenSpectateCFrame: CFrame? = nil
-
-local function getRespawnEvent(): RemoteEvent?
-	local existing = ReplicatedStorage:FindFirstChild(RESPAWN_EVENT_NAME)
-	if existing and existing:IsA("RemoteEvent") then
-		return existing
-	end
-	return ReplicatedStorage:WaitForChild(RESPAWN_EVENT_NAME, 8) :: RemoteEvent?
-end
+local compact = false
+local subtitleText = "승객이 생존하지 못했습니다."
 
 local function getAliveTargets(): { { player: Player, humanoid: Humanoid } }
 	local targets = {}
@@ -75,10 +69,10 @@ local function updateSpectateCamera()
 			spectateLabel.Text = ("관전 중: %s (%d/%d)"):format(current.player.DisplayName, spectateIndex, #targets)
 		end
 		if prevButton then
-			prevButton.Active = #targets > 1
+			Kit.setEnabled(prevButton, #targets > 1)
 		end
 		if nextButton then
-			nextButton.Active = #targets > 1
+			Kit.setEnabled(nextButton, #targets > 1)
 		end
 		return
 	end
@@ -97,13 +91,13 @@ local function updateSpectateCamera()
 	camera.CFrame = frozenSpectateCFrame
 
 	if spectateLabel then
-		spectateLabel.Text = "관전 대상 없음 (고정 시점)"
+		spectateLabel.Text = if compact then "관전 대상 없음\n(고정 시점)" else "관전 대상 없음 (고정 시점)"
 	end
 	if prevButton then
-		prevButton.Active = false
+		Kit.setEnabled(prevButton, false)
 	end
 	if nextButton then
-		nextButton.Active = false
+		Kit.setEnabled(nextButton, false)
 	end
 end
 
@@ -120,38 +114,140 @@ local function cycleSpectate(delta: number)
 	updateSpectateCamera()
 end
 
-local function triggerRespawnRequest()
-	if isRequestingRespawn then
+-- 부활 버튼 상태: 서버가 정한 플레이어 어트리뷰트 ReviveMode로 결정
+-- "Real" = 실제 결제, "StudioFake" = Studio 테스트(결제 없음), 그 외 = 상품 미설정
+local REVIVE_LABEL = "50 Robux로 부활"
+
+local function refreshReviveButton()
+	local btn = reviveButton
+	if not btn then
 		return
 	end
-	local now = os.clock()
-	if now - lastClickTime < RESPAWN_COOLDOWN then
-		return
-	end
-	lastClickTime = now
-
-	isRequestingRespawn = true
-	if retryButton then
-		retryButton.Active = false
-		retryButton.Text = "재시작 중..."
-	end
-
-	local event = getRespawnEvent()
-	if event then
-		event:FireServer()
+	local mode = player:GetAttribute("ReviveMode")
+	if mode == "Real" then
+		btn.Text = isRequestingRevive and "결제 진행 중..." or REVIVE_LABEL
+		Kit.setStyle(btn, "primary")
+		Kit.setEnabled(btn, not isRequestingRevive)
+	elseif mode == "StudioFake" then
+		btn.Text = isRequestingRevive and "부활 중..." or "부활 (Studio 테스트)"
+		Kit.setStyle(btn, "primary")
+		Kit.setEnabled(btn, not isRequestingRevive)
 	else
-		warn("[GameOverController] RequestRespawnEvent를 찾지 못했습니다.")
+		btn.Text = REVIVE_LABEL .. " (상품 미설정)"
+		Kit.setStyle(btn, "secondary")
+		Kit.setEnabled(btn, false)
+	end
+end
+
+local function getReviveRemote(): RemoteEvent?
+	local remotes = ReplicatedStorage:WaitForChild("Remotes", 8)
+	local remote = remotes and remotes:WaitForChild("RequestRevive", 8)
+	return (remote and remote:IsA("RemoteEvent")) and remote or nil
+end
+
+local function resetReviveRequest()
+	isRequestingRevive = false
+	refreshReviveButton()
+end
+
+local function triggerReviveRequest()
+	if isRequestingRevive or not isGameOverVisible then
+		return
+	end
+	local mode = player:GetAttribute("ReviveMode")
+	if mode ~= "Real" and mode ~= "StudioFake" then
+		return
 	end
 
-	task.delay(3.0, function()
-		if isGameOverVisible and isRequestingRespawn then
-			isRequestingRespawn = false
-			if retryButton then
-				retryButton.Active = true
-				retryButton.Text = "재시작"
-			end
+	isRequestingRevive = true
+	refreshReviveButton()
+
+	local remote = getReviveRemote()
+	if remote then
+		remote:FireServer()
+	else
+		warn("[GameOverController] RequestRevive를 찾지 못했습니다.")
+	end
+
+	-- 취소/실패해도 버튼이 영구히 잠기지 않도록 안전 타임아웃
+	task.delay(15, function()
+		if isGameOverVisible and isRequestingRevive then
+			resetReviveRequest()
 		end
 	end)
+end
+
+-- 데스크톱 480 패널, 휴대폰 가로는 560 패널(버튼 한 줄)
+local function buildPanel(gui: ScreenGui, scale: number)
+	gui:ClearAllChildren()
+
+	local function pick<T>(desktop: T, phone: T): T
+		return if compact then phone else desktop
+	end
+
+	local width, height = pick(480, 560), pick(216, 124)
+	local holder, holderScale = Kit.holder(gui, Vector2.new(0.5, 1), width, height)
+	holderScale.Scale = scale
+	holder.Position = UDim2.new(0.5, 0, 1, -pick(24, 8) * scale)
+
+	local panel = Kit.frame(holder, 0, 0, width, height, {
+		color = C.surface1,
+		radius = 12,
+		stroke = C.dangerLine,
+		thickness = 2,
+	})
+	panel.Name = "Panel"
+	panel.Active = true
+
+	local center = Enum.TextXAlignment.Center
+	Kit.label(panel, 0, pick(21, 14), width, pick(34, 24), "GAME OVER · 관전 모드", pick(28, 18), {
+		color = C.danger,
+		font = F.semibold,
+		align = center,
+	})
+	local subtitle = Kit.label(panel, 0, pick(59, 41), width, 18, subtitleText, pick(14, 12), {
+		color = C.secondary,
+		font = F.regular,
+		align = center,
+	})
+
+	local rowY = pick(91, 67)
+	local buttonW, groupW, edge = pick(112, 64), pick(440, 264), pick(20, 12)
+	local prevBtn = Kit.button(panel, edge, rowY, buttonW, 44, pick("< 이전 (Q)", "< 이전"), 14, "secondary")
+	local spectateText = Kit.label(panel, edge + buttonW, rowY, groupW - buttonW * 2, 44, "관전 대상 확인 중...", pick(14, 12), {
+		color = C.info,
+		align = center,
+	})
+	spectateText.RichText = false -- 표시 이름은 그대로
+	spectateText.TextTruncate = Enum.TextTruncate.AtEnd
+	local nextBtn = Kit.button(panel, edge + groupW - buttonW, rowY, buttonW, 44, pick("다음 (E) >", "다음 >"), 14, "secondary")
+
+	-- 부활 버튼 (재시작은 없음: 인당 목숨 하나, 서버도 막는다)
+	local reviveBtn = Kit.button(
+		panel,
+		pick(20, 284),
+		pick(147, rowY),
+		pick(440, 264),
+		pick(48, 44),
+		REVIVE_LABEL,
+		pick(18, 14),
+		"primary"
+	)
+
+	prevBtn.Activated:Connect(function()
+		cycleSpectate(-1)
+	end)
+	nextBtn.Activated:Connect(function()
+		cycleSpectate(1)
+	end)
+	reviveBtn.Activated:Connect(triggerReviveRequest)
+
+	subtitleLabel = subtitle
+	spectateLabel = spectateText
+	prevButton = prevBtn
+	nextButton = nextBtn
+	reviveButton = reviveBtn
+	refreshReviveButton()
 end
 
 local function buildGameOverGui()
@@ -164,133 +260,14 @@ local function buildGameOverGui()
 		old:Destroy()
 	end
 
-	local gui = Instance.new("ScreenGui")
-	gui.Name = "GameOverGui"
-	gui.ResetOnSpawn = false
-	gui.IgnoreGuiInset = true
-	gui.DisplayOrder = 999
+	local gui = Kit.screen("GameOverGui", 999)
 	gui.Enabled = false
-	gui.Parent = playerGui
-
-	local panel = Instance.new("Frame")
-	panel.Name = "Panel"
-	panel.AnchorPoint = Vector2.new(0.5, 1)
-	panel.Position = UDim2.new(0.5, 0, 1, -28)
-	panel.Size = UDim2.fromOffset(450, 210)
-	panel.BackgroundColor3 = Color3.fromRGB(20, 21, 25)
-	panel.BackgroundTransparency = 0.12
-	panel.BorderSizePixel = 0
-	panel.ZIndex = 10
-	panel.Parent = gui
-
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 12)
-	corner.Parent = panel
-
-	local stroke = Instance.new("UIStroke")
-	stroke.Color = Color3.fromRGB(145, 38, 38)
-	stroke.Thickness = 2
-	stroke.Parent = panel
-
-	local title = Instance.new("TextLabel")
-	title.Name = "Title"
-	title.Size = UDim2.new(1, -32, 0, 42)
-	title.Position = UDim2.fromOffset(16, 14)
-	title.BackgroundTransparency = 1
-	title.Font = Enum.Font.GothamBlack
-	title.TextSize = 30
-	title.TextColor3 = Color3.fromRGB(235, 72, 72)
-	title.Text = "GAME OVER · 관전 모드"
-	title.ZIndex = 11
-	title.Parent = panel
-
-	local subtitle = Instance.new("TextLabel")
-	subtitle.Name = "Subtitle"
-	subtitle.Size = UDim2.new(1, -32, 0, 26)
-	subtitle.Position = UDim2.fromOffset(16, 56)
-	subtitle.BackgroundTransparency = 1
-	subtitle.Font = Enum.Font.GothamMedium
-	subtitle.TextSize = 14
-	subtitle.TextColor3 = Color3.fromRGB(195, 198, 205)
-	subtitle.Text = "승객이 생존하지 못했습니다."
-	subtitle.ZIndex = 11
-	subtitle.Parent = panel
-
-	local spectateText = Instance.new("TextLabel")
-	spectateText.Name = "SpectateLabel"
-	spectateText.Size = UDim2.new(1, -32, 0, 24)
-	spectateText.Position = UDim2.fromOffset(16, 84)
-	spectateText.BackgroundTransparency = 1
-	spectateText.Font = Enum.Font.Gotham
-	spectateText.TextSize = 13
-	spectateText.TextColor3 = Color3.fromRGB(150, 205, 255)
-	spectateText.Text = "관전 대상 확인 중..."
-	spectateText.ZIndex = 11
-	spectateText.Parent = panel
-
-	local prevBtn = Instance.new("TextButton")
-	prevBtn.Name = "PrevButton"
-	prevBtn.Position = UDim2.fromOffset(16, 118)
-	prevBtn.Size = UDim2.fromOffset(96, 36)
-	prevBtn.BackgroundColor3 = Color3.fromRGB(48, 52, 62)
-	prevBtn.BorderSizePixel = 0
-	prevBtn.Font = Enum.Font.GothamBold
-	prevBtn.TextSize = 14
-	prevBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	prevBtn.Text = "< 이전 (Q)"
-	prevBtn.ZIndex = 12
-	prevBtn.Parent = panel
-
-	local nextBtn = Instance.new("TextButton")
-	nextBtn.Name = "NextButton"
-	nextBtn.Position = UDim2.fromOffset(122, 118)
-	nextBtn.Size = UDim2.fromOffset(96, 36)
-	nextBtn.BackgroundColor3 = Color3.fromRGB(48, 52, 62)
-	nextBtn.BorderSizePixel = 0
-	nextBtn.Font = Enum.Font.GothamBold
-	nextBtn.TextSize = 14
-	nextBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	nextBtn.Text = "다음 (E) >"
-	nextBtn.ZIndex = 12
-	nextBtn.Parent = panel
-
-	local retryBtn = Instance.new("TextButton")
-	retryBtn.Name = "RetryButton"
-	retryBtn.Position = UDim2.fromOffset(228, 118)
-	retryBtn.Size = UDim2.fromOffset(206, 36)
-	retryBtn.BackgroundColor3 = Color3.fromRGB(165, 38, 38)
-	retryBtn.BorderSizePixel = 0
-	retryBtn.Font = Enum.Font.GothamBold
-	retryBtn.TextSize = 15
-	retryBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	retryBtn.Text = "재시작"
-	retryBtn.ZIndex = 12
-	retryBtn.Visible = false -- 인당 목숨 하나: 재시작 없음, 관전만 (서버도 막는다)
-	retryBtn.Active = false
-	retryBtn.Parent = panel
-
-	for _, btn in ipairs({ prevBtn, nextBtn, retryBtn }) do
-		local btnCorner = Instance.new("UICorner")
-		btnCorner.CornerRadius = UDim.new(0, 8)
-		btnCorner.Parent = btn
-	end
-
-	prevBtn.MouseButton1Click:Connect(function()
-		cycleSpectate(-1)
-	end)
-
-	nextBtn.MouseButton1Click:Connect(function()
-		cycleSpectate(1)
-	end)
-
-	retryBtn.MouseButton1Click:Connect(triggerRespawnRequest)
-
 	screenGui = gui
-	subtitleLabel = subtitle
-	spectateLabel = spectateText
-	prevButton = prevBtn
-	nextButton = nextBtn
-	retryButton = retryBtn
+
+	Kit.onLayout(gui, function(nowCompact: boolean, scale: number)
+		compact = nowCompact
+		buildPanel(gui, scale)
+	end)
 end
 
 local function showGameOver()
@@ -300,26 +277,24 @@ local function showGameOver()
 	end
 
 	isGameOverVisible = true
-	isRequestingRespawn = false
+	isRequestingRevive = false
 	spectateIndex = 1
 
 	local camera = Workspace.CurrentCamera
 	frozenSpectateCFrame = camera and camera.CFrame or nil
 
-	if retryButton then
-		retryButton.Active = true
-		retryButton.Text = "재시작"
+	local trainModel = Workspace:FindFirstChild("SubwayTrain")
+	local stationCount = trainModel and tonumber(trainModel:GetAttribute("StationCount")) or 0
+	if stationCount > 0 then
+		subtitleText = ("%d역에서 탈락했습니다. 관전 중입니다."):format(stationCount)
+	else
+		subtitleText = "승객이 생존하지 못했습니다. 관전 중입니다."
 	end
 	if subtitleLabel then
-		local trainModel = Workspace:FindFirstChild("SubwayTrain")
-		local stationCount = trainModel and tonumber(trainModel:GetAttribute("StationCount")) or 0
-		if stationCount > 0 then
-			subtitleLabel.Text = ("%d역에서 탈락했습니다. 관전 중입니다."):format(stationCount)
-		else
-			subtitleLabel.Text = "승객이 생존하지 못했습니다. 관전 중입니다."
-		end
+		subtitleLabel.Text = subtitleText
 	end
 
+	refreshReviveButton()
 	screenGui.Enabled = true
 	unlockMousePointer()
 	updateSpectateCamera()
@@ -327,7 +302,7 @@ end
 
 local function hideGameOver()
 	isGameOverVisible = false
-	isRequestingRespawn = false
+	isRequestingRevive = false
 	frozenSpectateCFrame = nil
 
 	if screenGui then
@@ -377,6 +352,20 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 end)
 
 buildGameOverGui()
+
+player:GetAttributeChangedSignal("ReviveMode"):Connect(refreshReviveButton)
+
+-- 결제창이 닫혔을 때(취소 포함) 버튼을 풀어 준다. 구매 성공이면 서버가 곧 부활시키므로 잠시 둔다.
+pcall(function()
+	MarketplaceService.PromptProductPurchaseFinished:Connect(function(userId: number, _productId: number, isPurchased: boolean)
+		if userId ~= player.UserId then
+			return
+		end
+		if not isPurchased then
+			resetReviveRequest()
+		end
+	end)
+end)
 
 if player.Character then
 	task.spawn(bindHumanoid, player.Character)

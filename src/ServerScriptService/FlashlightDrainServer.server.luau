@@ -4,8 +4,11 @@ local RunService = game:GetService("RunService")
 
 local BATTERY_ATTR = "Battery"
 local ON_ATTR = "FlashlightOn"
-local DRAIN_PER_SEC = 5
-local MAX_BATTERY = 100
+local MAX_ATTR = "MaxBattery"
+local INFINITE_ATTR = "InfiniteBattery"
+local DEFAULT_MAX_BATTERY = 100
+-- 초당 소모량: 켜진 상태로 100% 기준 약 150초 (100 / 150 ≈ 0.667/s). 이 값을 바꾸면 전체 밸런스가 바뀐다.
+local DRAIN_PER_SEC = 100 / 150
 local TICK_INTERVAL = 0.25
 
 local FLASHLIGHT_TOOL_NAMES = {
@@ -27,6 +30,18 @@ if not toggleRemote then
 	toggleRemote = Instance.new("RemoteEvent")
 	toggleRemote.Name = "FlashlightToggleRemote"
 	toggleRemote.Parent = remoteFolder
+end
+
+local function getMaxBattery(tool: Tool): number
+	local m = tool:GetAttribute(MAX_ATTR)
+	if typeof(m) ~= "number" or m <= 0 then
+		return DEFAULT_MAX_BATTERY
+	end
+	return m
+end
+
+local function isInfinite(tool: Tool): boolean
+	return tool:GetAttribute(INFINITE_ATTR) == true
 end
 
 local function isFlashlightTool(inst: Instance?): boolean
@@ -78,7 +93,13 @@ end
 
 	local battery = tool:GetAttribute(BATTERY_ATTR)
 	if typeof(battery) ~= "number" then
-		battery = MAX_BATTERY
+		battery = getMaxBattery(tool)
+		tool:SetAttribute(BATTERY_ATTR, battery)
+	end
+
+	-- 닳지 않는 손전등은 항상 가득 찬 상태로 유지 (꺼짐 방지)
+	if isInfinite(tool) and battery < getMaxBattery(tool) then
+		battery = getMaxBattery(tool)
 		tool:SetAttribute(BATTERY_ATTR, battery)
 	end
 
@@ -116,7 +137,23 @@ RunService.Heartbeat:Connect(function(dt: number)
 
 		local battery = tool:GetAttribute(BATTERY_ATTR)
 		if typeof(battery) ~= "number" then
-			battery = MAX_BATTERY
+			battery = getMaxBattery(tool)
+			tool:SetAttribute(BATTERY_ATTR, battery)
+		end
+
+		-- 닳지 않는 손전등: 소모 없음, 항상 가득 유지
+		if isInfinite(tool) then
+			local maxB = getMaxBattery(tool)
+			if battery ~= maxB then
+				tool:SetAttribute(BATTERY_ATTR, maxB)
+			end
+			continue
+		end
+
+		-- 용량 축소(등급 변경 등) 시 초과분 잘라냄
+		local maxBattery = getMaxBattery(tool)
+		if battery > maxBattery then
+			battery = maxBattery
 			tool:SetAttribute(BATTERY_ATTR, battery)
 		end
 

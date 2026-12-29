@@ -1,3 +1,5 @@
+-- DEPRECATED: 아무도 require 하지 않는다. 역 아이템 배치는 LootSystem.server.luau(+ LootPlan, ItemFactory)가 맡는다.
+-- 이 모듈은 존재하지 않을 수 있는 ServerStorage 템플릿(SpawnTemplates)에 의존하므로 다시 쓰지 말 것.
 local ServerStorage = game:GetService("ServerStorage")
 local CollectionService = game:GetService("CollectionService")
 

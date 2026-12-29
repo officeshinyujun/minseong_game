@@ -3,6 +3,8 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
+local Shared = require(script.Parent:WaitForChild("StanceShared") :: ModuleScript)
+
 local player = Players.LocalPlayer
 local camera = Workspace.CurrentCamera
 
@@ -12,10 +14,14 @@ local FIRST_PERSON_ZOOM_MAX = 0.5
 local ALIVE_CAMERA_MODE = Enum.CameraMode.LockFirstPerson
 local DEAD_CAMERA_MODE = Enum.CameraMode.Classic
 
--- 미세한 공포 연출용 헤드밥(이동 중 시야 흔들림)
-local BOB_FREQUENCY = 9.5
-local BOB_AMPLITUDE_Y = 0.14
-local BOB_AMPLITUDE_X = 0.06
+-- 미세한 공포 연출용 헤드밥(이동 중 시야 흔들림). 자세별로 속도/크기가 다르다.
+-- 여기서는 값만 계산해 StanceShared.bobOffset 에 넣고, Humanoid.CameraOffset 은
+-- CrouchController 가 (자세 오프셋 + bob)을 합쳐서 한 번에 쓴다. (CameraOffset 을 직접 쓰지 않는다)
+local BOB_CONFIG = {
+	Stand = { speed = 8.5, x = 0.08, y = 0.12 },
+	Crouch = { speed = 5.5, x = 0.05, y = 0.07 },
+	Sprint = { speed = 13.5, x = 0.16, y = 0.24 },
+}
 local BOB_SMOOTHNESS = 12
 
 local bobTime = 0
@@ -86,9 +92,9 @@ local function bindCharacter(character: Model)
 		return
 	end
 
-	humanoid.CameraOffset = Vector3.zero
 	bobTime = 0
 	currentBobOffset = Vector3.zero
+	Shared.bobOffset = Vector3.zero
 
 	if humanoid.Health > 0 then
 		applyAliveCameraRules()
@@ -98,7 +104,8 @@ local function bindCharacter(character: Model)
 
 	diedConnection = humanoid.Died:Connect(function()
 		clearHiddenParts()
-		humanoid.CameraOffset = Vector3.zero
+		currentBobOffset = Vector3.zero
+		Shared.bobOffset = Vector3.zero
 		applyDeadCursorRules()
 	end)
 
@@ -126,7 +133,8 @@ player.CharacterAdded:Connect(function(character: Model)
 	task.spawn(bindCharacter, character)
 end)
 
-RunService.RenderStepped:Connect(function(dt: number)
+-- 카메라(200) 직전에 CrouchController(199)가 CameraOffset 을 쓰므로, 그보다 먼저(198) bob 을 계산한다.
+RunService:BindToRenderStep("FirstPersonBob", Enum.RenderPriority.Camera.Value - 2, function(dt: number)
 	if not camera then
 		camera = Workspace.CurrentCamera
 		return
@@ -139,9 +147,8 @@ RunService.RenderStepped:Connect(function(dt: number)
 	if not (character and humanoid and humanoid.Health > 0) then
 		if not isDeadState then
 			clearHiddenParts()
-			if humanoid then
-				humanoid.CameraOffset = Vector3.zero
-			end
+			currentBobOffset = Vector3.zero
+			Shared.bobOffset = Vector3.zero
 			applyDeadCursorRules()
 		end
 		if UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter then
@@ -172,10 +179,12 @@ RunService.RenderStepped:Connect(function(dt: number)
 	local targetBob = Vector3.zero
 
 	if not isMoving and humanoid.FloorMaterial ~= Enum.Material.Air and horizontalSpeed > 1.2 then
-		bobTime += dt * BOB_FREQUENCY
+		local cfg = BOB_CONFIG[Shared.localStance] or BOB_CONFIG.Stand
+		bobTime += dt * cfg.speed
+		-- Y 는 평균이 0 인 사인파 (평균이 올라가면 앉은 눈 높이가 머리 높이와 어긋난다)
 		targetBob = Vector3.new(
-			math.cos(bobTime * 0.5) * BOB_AMPLITUDE_X,
-			math.abs(math.sin(bobTime)) * BOB_AMPLITUDE_Y,
+			math.cos(bobTime) * cfg.x,
+			math.sin(bobTime * 2) * cfg.y,
 			0
 		)
 	else
@@ -189,5 +198,5 @@ RunService.RenderStepped:Connect(function(dt: number)
 
 	local alpha = math.clamp(dt * BOB_SMOOTHNESS, 0, 1)
 	currentBobOffset = currentBobOffset:Lerp(targetBob, alpha)
-	humanoid.CameraOffset = currentBobOffset
+	Shared.bobOffset = currentBobOffset
 end)

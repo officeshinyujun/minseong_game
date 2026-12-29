@@ -2,22 +2,15 @@ local Players = game:GetService("Players")
 local StarterGui = game:GetService("StarterGui")
 local UserInputService = game:GetService("UserInputService")
 
+local Kit = require(script.Parent:WaitForChild("UiKit") :: ModuleScript)
+local C, F = Kit.Color, Kit.Font
+
 local player = Players.LocalPlayer
-local playerGui = player:WaitForChild("PlayerGui")
 
 -- 기본 Roblox 핫바(Backpack UI) 숨김 여부 (5칸 커스텀 인벤토리만 쓸 때 true)
 local HIDE_DEFAULT_BACKPACK = true
 local SLOT_COUNT = 5
 local OPEN_ATTR = "InventoryOpen"
-
--- 색상 테마 (어두운 지하철 공포 톤)
-local SLOT_COLOR = Color3.fromRGB(28, 31, 38)
-local SELECTED_BG_COLOR = Color3.fromRGB(46, 52, 64)
-local SELECTED_COLOR = Color3.fromRGB(235, 240, 248)
-local BORDER_IDLE = Color3.fromRGB(68, 74, 86)
-local BORDER_SELECTED = Color3.fromRGB(255, 214, 102)
-local TEXT_COLOR = Color3.fromRGB(235, 238, 242)
-local MUTED_COLOR = Color3.fromRGB(150, 158, 170)
 
 if HIDE_DEFAULT_BACKPACK then
 	pcall(function()
@@ -26,28 +19,12 @@ if HIDE_DEFAULT_BACKPACK then
 end
 
 -- ScreenGui 생성
-local screenGui = Instance.new("ScreenGui")
-screenGui.Name = "FiveSlotInventoryGui"
-screenGui.ResetOnSpawn = false
-screenGui.IgnoreGuiInset = true
-screenGui.DisplayOrder = 60
-screenGui.Parent = playerGui
+local screenGui = Kit.screen("FiveSlotInventoryGui", 60)
+screenGui.Enabled = false
 
--- 하단 5칸 컨테이너
-local container = Instance.new("Frame")
+-- 하단 5칸 컨테이너 (크기와 자리는 applyLayout 이 정한다)
+local container, containerScale = Kit.holder(screenGui, Vector2.new(0.5, 1), 0, 0)
 container.Name = "SlotsContainer"
-container.AnchorPoint = Vector2.new(0.5, 1)
-container.Position = UDim2.new(0.5, 0, 1, -24)
-container.Size = UDim2.fromOffset(SLOT_COUNT * 74 + (SLOT_COUNT - 1) * 8, 78)
-container.BackgroundTransparency = 1
-container.Parent = screenGui
-
-local layout = Instance.new("UIListLayout")
-layout.FillDirection = Enum.FillDirection.Horizontal
-layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-layout.VerticalAlignment = Enum.VerticalAlignment.Center
-layout.Padding = UDim.new(0, 8)
-layout.Parent = container
 
 type SlotUI = {
 	index: number,
@@ -68,60 +45,29 @@ local toolAttrConnections: { [Tool]: RBXScriptConnection } = {}
 for i = 1, SLOT_COUNT do
 	local button = Instance.new("TextButton")
 	button.Name = "Slot_" .. i
-	button.Size = UDim2.fromOffset(74, 74)
-	button.BackgroundColor3 = SLOT_COLOR
-	button.BackgroundTransparency = 0.12
 	button.BorderSizePixel = 0
 	button.Text = ""
 	button.AutoButtonColor = false
 	button.Parent = container
 
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 8)
-	corner.Parent = button
+	Kit.corner(button, 8)
+	local stroke = Kit.stroke(button, C.border)
 
-	local stroke = Instance.new("UIStroke")
-	stroke.Color = BORDER_IDLE
-	stroke.Thickness = 1.5
-	stroke.Transparency = 0.25
-	stroke.Parent = button
-
-	local keyLabel = Instance.new("TextLabel")
+	local keyLabel = Kit.label(button, 0, 0, 16, 16, tostring(i), 12, { font = F.regular, color = C.tertiary })
 	keyLabel.Name = "KeyHint"
-	keyLabel.Size = UDim2.new(0, 20, 0, 18)
-	keyLabel.Position = UDim2.fromOffset(6, 4)
-	keyLabel.BackgroundTransparency = 1
-	keyLabel.Text = tostring(i)
-	keyLabel.TextColor3 = MUTED_COLOR
-	keyLabel.TextSize = 12
-	keyLabel.Font = Enum.Font.GothamBold
-	keyLabel.TextXAlignment = Enum.TextXAlignment.Left
-	keyLabel.Parent = button
 
-	local nameLabel = Instance.new("TextLabel")
+	local nameLabel = Kit.label(button, 0, 0, 0, 0, "", 12, { font = F.regular, align = Enum.TextXAlignment.Center })
 	nameLabel.Name = "ItemName"
-	nameLabel.Size = UDim2.new(1, -10, 0, 34)
-	nameLabel.Position = UDim2.new(0, 5, 0.5, -12)
-	nameLabel.BackgroundTransparency = 1
-	nameLabel.Text = ""
-	nameLabel.TextColor3 = TEXT_COLOR
-	nameLabel.TextSize = 12
-	nameLabel.Font = Enum.Font.GothamMedium
+	nameLabel.RichText = false
 	nameLabel.TextWrapped = true
 	nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
-	nameLabel.Parent = button
 
-	local countLabel = Instance.new("TextLabel")
+	local countLabel = Kit.label(button, 0, 0, 0, 16, "", 12, {
+		font = F.regular,
+		color = C.secondary,
+		align = Enum.TextXAlignment.Right,
+	})
 	countLabel.Name = "Count"
-	countLabel.Size = UDim2.new(1, -8, 0, 16)
-	countLabel.Position = UDim2.new(0, 4, 1, -20)
-	countLabel.BackgroundTransparency = 1
-	countLabel.Text = ""
-	countLabel.TextColor3 = SELECTED_COLOR
-	countLabel.TextSize = 11
-	countLabel.Font = Enum.Font.GothamBold
-	countLabel.TextXAlignment = Enum.TextXAlignment.Right
-	countLabel.Parent = button
 
 	local slotData: SlotUI = {
 		index = i,
@@ -135,16 +81,85 @@ for i = 1, SLOT_COUNT do
 	table.insert(slots, slotData)
 end
 
+-- 인벤토리가 가득 차서 줍기가 거부되면(서버가 InventoryFullPing을 올림) 잠깐 안내를 띄운다
+local toastHolder, toastScale = Kit.holder(screenGui, Vector2.new(0.5, 1), 400, 36)
+local fullToast = Instance.new("Frame")
+fullToast.Name = "InventoryFullToast"
+fullToast.AnchorPoint = Vector2.new(0.5, 1)
+fullToast.Position = UDim2.fromScale(0.5, 1)
+fullToast.AutomaticSize = Enum.AutomaticSize.X
+fullToast.BackgroundColor3 = C.surface1
+fullToast.BorderSizePixel = 0
+fullToast.Visible = false
+fullToast.Parent = toastHolder
+Kit.corner(fullToast, 8)
+Kit.stroke(fullToast, C.warning)
+local toastPadding = Instance.new("UIPadding")
+toastPadding.Parent = fullToast
+local toastLayout = Kit.row(fullToast, 8)
+Kit.frame(fullToast, 0, 0, 8, 8, { color = C.warning, radius = 9999 })
+local toastText = Kit.label(fullToast, 0, 0, 0, 36, "인벤토리가 가득 찼습니다", 14)
+toastText.AutomaticSize = Enum.AutomaticSize.X
+toastText.LayoutOrder = 1
+
+local function applyLayout(compact: boolean, scale: number)
+	local size = if compact then 48 else 64
+	local gap = if compact then 6 else 8
+	local bottom = if compact then 8 else 16
+
+	containerScale.Scale = scale
+	container.Size = UDim2.fromOffset(SLOT_COUNT * size + (SLOT_COUNT - 1) * gap, size)
+	container.Position = UDim2.new(0.5, 0, 1, -bottom * scale)
+	for i, slot in slots do
+		slot.button.Position = UDim2.fromOffset((i - 1) * (size + gap), 0)
+		slot.button.Size = UDim2.fromOffset(size, size)
+		slot.keyLabel.Position = UDim2.fromOffset(if compact then 5 else 7, if compact then 2 else 4)
+		slot.nameLabel.Position = UDim2.fromOffset(1, size / 2 - 14)
+		slot.nameLabel.Size = UDim2.fromOffset(size - 2, 28)
+		slot.countLabel.Position = UDim2.fromOffset(if compact then 5 else 7, size - (if compact then 16 else 20))
+		slot.countLabel.Size = UDim2.fromOffset(size - (if compact then 10 else 14), 16)
+	end
+
+	-- 안내는 소음·배터리 카드 위
+	local statusHeight = if compact then 36 else 52
+	toastScale.Scale = scale
+	toastHolder.Position = UDim2.new(0.5, 0, 1, -(bottom + size + gap + statusHeight + gap) * scale)
+	local height = if compact then 28 else 36
+	fullToast.Size = UDim2.fromOffset(0, height)
+	toastText.Size = UDim2.fromOffset(0, height)
+	toastText.TextSize = Kit.textSize(if compact then 12 else 14)
+	toastPadding.PaddingLeft = UDim.new(0, if compact then 10 else 16)
+	toastPadding.PaddingRight = toastPadding.PaddingLeft
+	toastLayout.Padding = UDim.new(0, if compact then 4 else 8)
+end
+
+local toastToken = 0
+local function showFullToast()
+	toastToken += 1
+	local myToken = toastToken
+	fullToast.Visible = true
+	task.delay(1.6, function()
+		if toastToken == myToken then
+			fullToast.Visible = false
+		end
+	end)
+end
+
+player:GetAttributeChangedSignal("InventoryFullPing"):Connect(showFullToast)
+
 local function refreshVisuals()
 	for _, slot in ipairs(slots) do
 		local isSelected = (selectedIndex == slot.index) and (slot.tool ~= nil)
-		slot.stroke.Color = isSelected and BORDER_SELECTED or BORDER_IDLE
-		slot.stroke.Thickness = isSelected and 2.5 or 1.5
-		slot.button.BackgroundColor3 = isSelected and SELECTED_BG_COLOR or SLOT_COLOR
-		slot.keyLabel.TextColor3 = isSelected and BORDER_SELECTED or MUTED_COLOR
+		slot.stroke.Color = isSelected and C.primary or C.border
+		slot.stroke.Thickness = isSelected and 2 or 1
+		slot.button.BackgroundColor3 = isSelected and C.surface3 or C.surface1
+		slot.keyLabel.TextColor3 = isSelected and C.text or C.tertiary
 
 		if slot.tool then
-			slot.nameLabel.Text = slot.tool.Name
+			-- 표시 이름: Attribute DisplayName(한글) 우선, 없으면 Tool.Name
+			local displayName = slot.tool:GetAttribute("DisplayName")
+			local fallback = if slot.tool.Name == "Flashlight" then "손전등" else slot.tool.Name
+			slot.nameLabel.Text = (typeof(displayName) == "string" and displayName ~= "") and displayName or fallback
 			local qty = slot.tool:GetAttribute("Quantity")
 			if typeof(qty) == "number" and qty > 1 then
 				slot.countLabel.Text = "x" .. tostring(qty)
@@ -230,7 +245,7 @@ local function refreshToolAttrWatchers(tools: { Tool })
 		activeSet[tool] = true
 		if not toolAttrConnections[tool] then
 			toolAttrConnections[tool] = tool.AttributeChanged:Connect(function(attrName: string)
-				if attrName == "Quantity" then
+				if attrName == "Quantity" or attrName == "DisplayName" then
 					scheduleSync()
 				end
 			end)
@@ -422,3 +437,5 @@ player.CharacterAdded:Connect(bindCharacter)
 
 player:SetAttribute(OPEN_ATTR, false)
 refreshVisuals()
+Kit.onLayout(screenGui, applyLayout)
+Kit.bindHud(screenGui)
