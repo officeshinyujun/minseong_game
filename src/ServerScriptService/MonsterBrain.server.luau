@@ -10,6 +10,8 @@
 --   CHASE       MonsterDetectionServer Alerted + TargetUserId, its own line of sight, or a
 --               heard player SHOUT (ShoutId/ShoutPos/ShoutUserId/ShoutRadius attrs from the voice
 --               script). Attacks within ATTACK_DISTANCE. Lost target -> INVESTIGATE last known spot.
+--   EXECUTING   Model attr ExecutingUntil (MonsterCatchServer) is in the future: stands still facing
+--               ExecutePos, hears nothing. When it ends -> IDLE.
 --   STUNNED     Model attr StunnedUntil (Workspace server time, written by the flashbang script)
 --               is in the future: stands still, deaf and blind (noises, shouts and coin lures
 --               arriving during the stun are discarded, not queued). When it ends -> INVESTIGATE
@@ -529,6 +531,34 @@ local function step(ctl, dt: number)
 	if not ctl.ready then
 		ctl.ready, ctl.senseAcc = true, SENSE_INTERVAL
 		enterIdle(ctl, "ready")
+	end
+
+	-- execution (MonsterCatchServer): stand still facing the victim, hear nothing
+	local executingUntil = ctl.model:GetAttribute("ExecutingUntil")
+	if typeof(executingUntil) == "number" and Workspace:GetServerTimeNow() < executingUntil then
+		if not ctl.executing then
+			ctl.executing = true
+			stop(ctl)
+			setTurning(ctl, false)
+			local victim = ctl.model:GetAttribute("ExecutePos")
+			if typeof(victim) == "Vector3" then
+				local pos = ctl.root.Position
+				local look = Vector3.new(victim.X, pos.Y, victim.Z)
+				if (look - pos).Magnitude > 0.1 then
+					ctl.root.CFrame = CFrame.lookAt(pos, look)
+				end
+			end
+			ctl.root.AssemblyLinearVelocity = Vector3.zero
+		end
+		table.clear(ctl.sounds)
+		ctl.lastShoutId = ctl.model:GetAttribute("ShoutId")
+		ctl.lastNoiseId = ctl.model:GetAttribute("NoiseId")
+		ctl.humanoid.WalkSpeed = 0
+		setRunning(ctl, false)
+		return
+	elseif ctl.executing then
+		ctl.executing = false
+		enterIdle(ctl, "execution done")
 	end
 
 	-- stun (flashbang): stand still, deaf and blind until StunnedUntil, then go look at the stun spot

@@ -6,6 +6,7 @@ local UserInputService = game:GetService("UserInputService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = require(script.Parent:WaitForChild("StanceShared") :: ModuleScript)
+local Kit = require(script.Parent:WaitForChild("UiKit") :: ModuleScript)
 
 local player = Players.LocalPlayer
 local camera = workspace.CurrentCamera
@@ -20,6 +21,8 @@ local SPRINT_ATTR = "IsSprinting"
 local NORMAL_WALK_SPEED = 10
 local CROUCH_WALK_SPEED = 4.5
 local SPRINT_WALK_SPEED = 15
+-- 둔화 배율: 서버(GlassTrapManager)가 캐릭터에 거는 속성
+local SLOW_ATTR = "SlowMultiplier"
 
 -- 발소리 볼륨
 local NORMAL_FOOTSTEP_VOLUME = 0.5
@@ -152,14 +155,14 @@ local function applyState(character: Model?)
 	sendStance()
 
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	if humanoid and humanoid.Health > 0 then
+	if character and humanoid and humanoid.Health > 0 then
+		local speed = NORMAL_WALK_SPEED
 		if isCrouching then
-			humanoid.WalkSpeed = CROUCH_WALK_SPEED
+			speed = CROUCH_WALK_SPEED
 		elseif isSprinting then
-			humanoid.WalkSpeed = SPRINT_WALK_SPEED
-		else
-			humanoid.WalkSpeed = NORMAL_WALK_SPEED
+			speed = SPRINT_WALK_SPEED
 		end
+		humanoid.WalkSpeed = speed * (character:GetAttribute(SLOW_ATTR) or 1)
 	end
 
 	local moving = getMoveMetrics(character)
@@ -229,6 +232,9 @@ local function bindCharacter(character: Model)
 
 	humanoid.CameraOffset = Vector3.zero
 	applyState(character)
+	character:GetAttributeChangedSignal(SLOW_ATTR):Connect(function()
+		applyState(character)
+	end)
 
 	humanoid.Died:Connect(function()
 		if activeFovTween then
@@ -244,21 +250,44 @@ end
 -- FirstPersonController 의 헤드밥(Camera - 2)이 먼저 계산되어 Shared.bobOffset 에 들어온다.
 RunService:BindToRenderStep("StanceCameraOffset", Enum.RenderPriority.Camera.Value - 1, updateFrame)
 
+local function toggleCrouch()
+	isCrouching = not isCrouching
+	if isCrouching then
+		isSprinting = false
+	end
+	applyState(player.Character)
+end
+
+local function startSprint()
+	isCrouching = false
+	isSprinting = true
+	applyState(player.Character)
+end
+
+local function stopSprint()
+	isSprinting = false
+	applyState(player.Character)
+end
+
+-- 터치 버튼은 달리기도 토글
+Kit.actions.toggleCrouch = toggleCrouch
+Kit.actions.toggleSprint = function()
+	if isSprinting then
+		stopSprint()
+	else
+		startSprint()
+	end
+end
+
 UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
 	if gameProcessed then
 		return
 	end
 
 	if input.KeyCode == Enum.KeyCode.C then
-		isCrouching = not isCrouching
-		if isCrouching then
-			isSprinting = false
-		end
-		applyState(player.Character)
+		toggleCrouch()
 	elseif input.KeyCode == Enum.KeyCode.LeftShift then
-		isCrouching = false
-		isSprinting = true
-		applyState(player.Character)
+		startSprint()
 	end
 end)
 
@@ -268,8 +297,7 @@ UserInputService.InputEnded:Connect(function(input: InputObject, gameProcessed: 
 	end
 
 	if input.KeyCode == Enum.KeyCode.LeftShift and isSprinting then
-		isSprinting = false
-		applyState(player.Character)
+		stopSprint()
 	end
 end)
 

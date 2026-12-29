@@ -287,6 +287,11 @@ local function lockTrainAtStop(train: Model, stopCFrame: CFrame)
 	end)
 end
 
+-- 위에서는 열차를 원점 기준으로 조립했다. 완성된 열차를 선로 위 정차 위치로 옮긴다.
+-- X -19: 선로 중심(-23, StationMapGenerator의 ARRIVAL_ORIGIN)에서 승강장 쪽으로 4 -> 승강장 턱에 거의 붙는다.
+-- Y +1.1: 열차 바닥 윗면이 승강장 바닥(2)과 같은 높이가 된다.
+trainModel:PivotTo(trainModel:GetPivot() + Vector3.new(-19, 1.1, 0))
+
 -- 다른 스크립트(WaitForTrain)가 이 열차가 완성된 새 열차임을 알아보는 표시
 trainModel:SetAttribute("BuildComplete", true)
 print("[SubwayTrain] FuelPort를 앞자리 우측 벽면으로 이동 완료.")

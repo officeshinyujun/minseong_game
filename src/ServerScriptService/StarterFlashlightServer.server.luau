@@ -38,6 +38,55 @@ local function getTierStats(player: Player)
 	return stats or MonetizationConfig.TierStats.Basic
 end
 
+-- 손전등 장식: 벌어진 머리 + 주황 테 + 붉은 스위치 + 골이 있는 손잡이
+-- 전부 CastShadow=false (Handle의 SpotLight를 머리가 가리지 않게)
+local function addDecorPart(handle: BasePart, name: string, shape: Enum.PartType, size: Vector3, color: Color3, material: Enum.Material, offset: CFrame)
+	local part = Instance.new("Part")
+	part.Name = name
+	part.Shape = shape
+	part.Size = size
+	part.Color = color
+	part.Material = material
+	part.TopSurface = Enum.SurfaceType.Smooth
+	part.BottomSurface = Enum.SurfaceType.Smooth
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CastShadow = false
+	part.Massless = true
+	part.CFrame = handle.CFrame * offset
+	local weld = Instance.new("Weld")
+	weld.Name = "Weld_" .. name
+	weld.Part0 = handle
+	weld.Part1 = part
+	weld.C0 = offset
+	weld.Parent = part
+	part.Parent = handle.Parent
+end
+
+local function addFlashlightDecor(handle: BasePart)
+	local body = Color3.fromRGB(58, 60, 68)
+	local dark = Color3.fromRGB(30, 31, 36)
+	local alongZ = CFrame.Angles(0, math.rad(90), 0) -- 원통 축(X)을 손전등 앞뒤(Z)로 돌린다
+
+	local function disc(name: string, length: number, diameter: number, color: Color3, material: Enum.Material, z: number)
+		local size = Vector3.new(length, diameter, diameter)
+		addDecorPart(handle, name, Enum.PartType.Cylinder, size, color, material, CFrame.new(0, 0, z) * alongZ)
+	end
+	local function box(name: string, size: Vector3, color: Color3, position: Vector3)
+		addDecorPart(handle, name, Enum.PartType.Block, size, color, Enum.Material.SmoothPlastic, CFrame.new(position))
+	end
+
+	disc("Neck", 0.2, 0.58, body, Enum.Material.Metal, -0.56)
+	disc("LampHousing", 0.34, 0.74, body, Enum.Material.Metal, -0.8) -- "Head"라는 이름은 1인칭에서 머리로 보고 숨긴다
+	disc("Bezel", 0.1, 0.82, Color3.fromRGB(240, 140, 30), Enum.Material.SmoothPlastic, -0.99)
+	disc("Lens", 0.05, 0.62, Color3.fromRGB(255, 240, 190), Enum.Material.Glass, -1.055)
+	disc("TailCap", 0.16, 0.52, dark, Enum.Material.Metal, 0.72)
+	box("Switch", Vector3.new(0.18, 0.09, 0.24), Color3.fromRGB(225, 52, 40), Vector3.new(0, 0.235, -0.2))
+	for i, z in ipairs({ 0.14, 0.32, 0.5 }) do
+		box("Grip" .. i, Vector3.new(0.45, 0.45, 0.08), dark, Vector3.new(0, 0, z))
+	end
+end
+
 local function buildFlashlight(player: Player): Tool
 	local stats = getTierStats(player)
 
@@ -62,7 +111,7 @@ local function buildFlashlight(player: Player): Tool
 	local handle = Instance.new("Part")
 	handle.Name = "Handle"
 	handle.Size = Vector3.new(0.4, 0.4, 1.3)
-	handle.Color = Color3.fromRGB(38, 38, 42)
+	handle.Color = Color3.fromRGB(58, 60, 68)
 	handle.Material = Enum.Material.Metal
 	handle.CanCollide = false
 	handle.Massless = true
@@ -70,21 +119,7 @@ local function buildFlashlight(player: Player): Tool
 	handle.BottomSurface = Enum.SurfaceType.Smooth
 	handle.Parent = tool
 
-	-- 렌즈(앞쪽 끝) 장식
-	local lens = Instance.new("Part")
-	lens.Name = "Lens"
-	lens.Size = Vector3.new(0.5, 0.5, 0.15)
-	lens.Color = Color3.fromRGB(215, 210, 170)
-	lens.Material = Enum.Material.Glass
-	lens.CanCollide = false
-	lens.CanQuery = false
-	lens.Massless = true
-	lens.CFrame = handle.CFrame * CFrame.new(0, 0, -(handle.Size.Z / 2 + 0.07))
-	lens.Parent = tool
-	local weld = Instance.new("WeldConstraint")
-	weld.Part0 = handle
-	weld.Part1 = lens
-	weld.Parent = lens
+	addFlashlightDecor(handle)
 
 	local spot = Instance.new("SpotLight")
 	spot.Name = "Light"

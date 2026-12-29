@@ -1,13 +1,13 @@
 -- ItemFactory: 모든 수집 아이템 [Tool]을 코드로만 만든다 (ServerStorage 템플릿에 의존하지 않음).
 --
 -- 계약 (다른 스크립트가 이 이름에 의존한다)
---   Tool.Name / Attribute ItemType : "Coin" | "Battery" | "FuelCan" | "GlassShard" | "Flashbang"
+--   Tool.Name / Attribute ItemType : "Coin" | "Battery" | "FuelCan" | "Flashbang"
 --   Attribute DisplayName (한글), Quantity(스택 가능 아이템), FuelAmount(FuelCan)
 --   CollectionService 태그 "Item_<Type>" (예: Item_FuelCan)
 --   Handle [Part]: 들고 있을 때 CanCollide false
 -- 월드 픽업 = Workspace 안의 Tool 그 자체(+ Handle의 "EPickupPrompt").  프롬프트/줍기 로직은 PickupPromptServer 한 곳뿐이다.
 --
--- 줍기 규칙(giveTool): 슬롯 5칸, 스택 가능 타입(Coin/Battery/GlassShard/Flashbang)은 이미 들고 있으면 Quantity만 늘고 슬롯을 쓰지 않는다. FuelCan은 스택 안 됨.
+-- 줍기 규칙(giveTool): 슬롯 5칸, 스택 가능 타입(Coin/Battery/Flashbang)은 이미 들고 있으면 Quantity만 늘고 슬롯을 쓰지 않는다. FuelCan은 스택 안 됨.
 
 local CollectionService = game:GetService("CollectionService")
 local Workspace = game:GetService("Workspace")
@@ -22,7 +22,6 @@ ItemFactory.DEFAULT_FUEL_AMOUNT = 25
 local STACKABLE: { [string]: boolean } = {
 	Coin = true,
 	Battery = true,
-	GlassShard = true,
 	Flashbang = true,
 	FuelCan = false,
 }
@@ -31,11 +30,10 @@ local DISPLAY_NAMES: { [string]: string } = {
 	Coin = "동전",
 	Battery = "배터리",
 	FuelCan = "연료통",
-	GlassShard = "유리 조각",
 	Flashbang = "섬광탄",
 }
 
-ItemFactory.ITEM_TYPES = { "Coin", "Battery", "FuelCan", "GlassShard", "Flashbang" }
+ItemFactory.ITEM_TYPES = { "Coin", "Battery", "FuelCan", "Flashbang" }
 
 function ItemFactory.isValidType(itemType: string): boolean
 	return DISPLAY_NAMES[itemType] ~= nil
@@ -93,60 +91,100 @@ end
 
 local BUILDERS: { [string]: (tool: Tool) -> BasePart } = {}
 
--- 동전: 작은 금색 원판
+-- 동전: 어두운 테두리 + 밝은 안쪽 면 + 양면의 큰 "1"
 BUILDERS.Coin = function(tool: Tool): BasePart
-	local handle = cylinder("Handle", 0.12, 1.0, Color3.fromRGB(235, 190, 55), Enum.Material.Metal)
+	local handle = cylinder("Handle", 0.12, 1.0, Color3.fromRGB(196, 140, 30), Enum.Material.Metal)
 	handle.Parent = tool
 	tool.Grip = CFrame.new(0, -0.2, 0)
-	local rim = cylinder("Rim", 0.16, 0.82, Color3.fromRGB(255, 218, 96), Enum.Material.Metal)
-	attach(handle, rim, CFrame.new(0, 0, 0))
+	local field = cylinder("Field", 0.14, 0.8, Color3.fromRGB(255, 214, 82), Enum.Material.Metal)
+	attach(handle, field, CFrame.new(0, 0, 0))
+	local mark = Color3.fromRGB(132, 88, 14)
+	for _, side in ipairs({ 1, -1 }) do
+		local x = 0.078 * side
+		local stem = newPart("Part", "OneStem", Vector3.new(0.02, 0.48, 0.11), mark, Enum.Material.SmoothPlastic)
+		attach(handle, stem, CFrame.new(x, 0, 0))
+		local flag = newPart("Part", "OneFlag", Vector3.new(0.02, 0.1, 0.22), mark, Enum.Material.SmoothPlastic)
+		attach(handle, flag, CFrame.new(x, 0.15, 0.08 * side) * CFrame.Angles(math.rad(35 * side), 0, 0))
+		local foot = newPart("Part", "OneBase", Vector3.new(0.02, 0.09, 0.3), mark, Enum.Material.SmoothPlastic)
+		attach(handle, foot, CFrame.new(x, -0.22, 0))
+	end
 	return handle
 end
 
--- 배터리: 어두운 원통 + 금색 + 캡
+-- 배터리: 초록 몸통 + 구리색 윗단 + 은색 단자 + 윗면 흰 + 표시
 BUILDERS.Battery = function(tool: Tool): BasePart
-	local handle = cylinder("Handle", 1.6, 0.7, Color3.fromRGB(38, 40, 44), Enum.Material.Metal)
+	local handle = cylinder("Handle", 1.6, 0.7, Color3.fromRGB(48, 168, 82), Enum.Material.SmoothPlastic)
 	handle.Parent = tool
-	local cap = cylinder("PlusCap", 0.3, 0.34, Color3.fromRGB(215, 180, 70), Enum.Material.Metal)
-	attach(handle, cap, CFrame.new(0.95, 0, 0))
-	local band = cylinder("Band", 0.35, 0.74, Color3.fromRGB(70, 150, 90), Enum.Material.SmoothPlastic)
-	attach(handle, band, CFrame.new(-0.3, 0, 0))
+	local silver = Color3.fromRGB(205, 208, 214)
+	local white = Color3.fromRGB(240, 242, 240)
+	local copper = cylinder("CopperTop", 0.48, 0.73, Color3.fromRGB(214, 128, 58), Enum.Material.Metal)
+	attach(handle, copper, CFrame.new(0.57, 0, 0))
+	attach(handle, cylinder("TopPlate", 0.08, 0.6, silver, Enum.Material.Metal), CFrame.new(0.84, 0, 0))
+	attach(handle, cylinder("PlusCap", 0.22, 0.32, silver, Enum.Material.Metal), CFrame.new(0.98, 0, 0))
+	attach(handle, cylinder("BasePlate", 0.1, 0.72, silver, Enum.Material.Metal), CFrame.new(-0.79, 0, 0))
+	local ring = cylinder("Ring", 0.07, 0.74, Color3.fromRGB(24, 26, 28), Enum.Material.SmoothPlastic)
+	attach(handle, ring, CFrame.new(0.3, 0, 0))
+	local plusH = newPart("Part", "PlusH", Vector3.new(0.42, 0.06, 0.13), white, Enum.Material.SmoothPlastic)
+	attach(handle, plusH, CFrame.new(-0.25, 0.34, 0))
+	local plusV = newPart("Part", "PlusV", Vector3.new(0.13, 0.06, 0.42), white, Enum.Material.SmoothPlastic)
+	attach(handle, plusV, CFrame.new(-0.25, 0.338, 0))
 	return handle
 end
 
--- 연료통: 빨간 제리캔
+-- 연료통: 빨간 몸통 + 앞뒤 X자 돋을새김 + 틈이 보이는 손잡이 + 기운 주둥이
 BUILDERS.FuelCan = function(tool: Tool): BasePart
-	local handle = newPart("Part", "Handle", Vector3.new(1.2, 1.5, 0.6), Color3.fromRGB(190, 40, 36), Enum.Material.Metal)
+	local handle = newPart("Part", "Handle", Vector3.new(1.2, 1.5, 0.6), Color3.fromRGB(222, 38, 30), Enum.Material.SmoothPlastic)
 	handle.Parent = tool
-	local top = newPart("Part", "TopHandle", Vector3.new(0.5, 0.18, 0.45), Color3.fromRGB(120, 24, 22), Enum.Material.Metal)
-	attach(handle, top, CFrame.new(-0.25, 0.8, 0))
-	local spout = cylinder("Spout", 0.4, 0.28, Color3.fromRGB(235, 200, 60), Enum.Material.SmoothPlastic)
-	attach(handle, spout, CFrame.new(0.35, 0.9, 0) * CFrame.Angles(0, 0, math.rad(90)))
-	local stripe = newPart("Part", "Stripe", Vector3.new(1.24, 0.22, 0.64), Color3.fromRGB(235, 200, 60), Enum.Material.SmoothPlastic)
-	attach(handle, stripe, CFrame.new(0, 0, 0))
+	local emboss = Color3.fromRGB(122, 14, 12)
+	for _, z in ipairs({ 0.31, -0.31 }) do
+		for _, deg in ipairs({ 50, -50 }) do
+			local cross = newPart("Part", "Cross", Vector3.new(1.3, 0.13, 0.05), emboss, Enum.Material.SmoothPlastic)
+			attach(handle, cross, CFrame.new(0, -0.05, z) * CFrame.Angles(0, 0, math.rad(deg)))
+		end
+	end
+	local grip = Color3.fromRGB(178, 26, 22)
+	for _, x in ipairs({ -0.48, 0.02 }) do
+		local post = newPart("Part", "GripPost", Vector3.new(0.12, 0.36, 0.3), grip, Enum.Material.SmoothPlastic)
+		attach(handle, post, CFrame.new(x, 0.92, 0))
+	end
+	local bar = newPart("Part", "GripBar", Vector3.new(0.66, 0.13, 0.34), grip, Enum.Material.SmoothPlastic)
+	attach(handle, bar, CFrame.new(-0.23, 1.15, 0))
+	local neck = CFrame.new(0.36, 0.72, 0) * CFrame.Angles(0, 0, math.rad(-35)) -- 오른쪽 위로 35도
+	local upright = CFrame.Angles(0, 0, math.rad(90))
+	local spout = cylinder("Spout", 0.46, 0.26, Color3.fromRGB(40, 40, 42), Enum.Material.Metal)
+	attach(handle, spout, neck * CFrame.new(0, 0.22, 0) * upright)
+	local spoutCap = cylinder("SpoutCap", 0.16, 0.36, Color3.fromRGB(245, 196, 40), Enum.Material.SmoothPlastic)
+	attach(handle, spoutCap, neck * CFrame.new(0, 0.5, 0) * upright)
 	return handle
 end
 
--- 유리 조각: 옅고 반투명한 쐐기
-BUILDERS.GlassShard = function(tool: Tool): BasePart
-	local handle = newPart("WedgePart", "Handle", Vector3.new(0.35, 1.3, 0.9), Color3.fromRGB(200, 226, 232), Enum.Material.Glass)
-	handle.Transparency = 0.4
-	handle.Reflectance = 0.15
-	handle.Parent = tool
-	local chip = newPart("WedgePart", "Chip", Vector3.new(0.3, 0.7, 0.5), Color3.fromRGB(190, 220, 228), Enum.Material.Glass)
-	chip.Transparency = 0.45
-	attach(handle, chip, CFrame.new(0.05, -0.2, 0.55) * CFrame.Angles(0, math.rad(30), math.rad(12)))
-	return handle
-end
-
--- 섬광탄: 짙은 회색 원통 + 띠
+-- 섬광탄: 양끝 테 + 구멍 + 푸른 띠 + 신관 + 안전손잡이 + 고리
 BUILDERS.Flashbang = function(tool: Tool): BasePart
-	local handle = cylinder("Handle", 1.4, 0.8, Color3.fromRGB(58, 60, 64), Enum.Material.Metal)
+	local handle = cylinder("Handle", 1.4, 0.8, Color3.fromRGB(84, 90, 98), Enum.Material.Metal)
 	handle.Parent = tool
-	local band = cylinder("Band", 0.3, 0.86, Color3.fromRGB(225, 205, 90), Enum.Material.SmoothPlastic)
-	attach(handle, band, CFrame.new(0.15, 0, 0))
-	local pin = cylinder("Pin", 0.25, 0.5, Color3.fromRGB(150, 152, 158), Enum.Material.Metal)
-	attach(handle, pin, CFrame.new(0.8, 0, 0))
+	local dark = Color3.fromRGB(38, 40, 46)
+	local silver = Color3.fromRGB(198, 202, 210)
+	local red = Color3.fromRGB(255, 92, 60)
+	attach(handle, cylinder("CapBack", 0.2, 0.92, dark, Enum.Material.Metal), CFrame.new(-0.61, 0, 0))
+	attach(handle, cylinder("CapFront", 0.2, 0.92, dark, Enum.Material.Metal), CFrame.new(0.61, 0, 0))
+	local band = cylinder("Band", 0.2, 0.84, Color3.fromRGB(70, 165, 255), Enum.Material.SmoothPlastic)
+	attach(handle, band, CFrame.new(0.3, 0, 0))
+	for i, x in ipairs({ -0.33, -0.03 }) do -- 원통 하나가 양옆 구멍 두 개가 된다
+		local vent = cylinder("Vent" .. i, 0.82, 0.22, Color3.fromRGB(8, 8, 10), Enum.Material.SmoothPlastic)
+		attach(handle, vent, CFrame.new(x, 0, 0) * CFrame.Angles(0, math.rad(90), 0))
+	end
+	attach(handle, newPart("Part", "Fuze", Vector3.new(0.26, 0.52, 0.32), silver, Enum.Material.Metal), CFrame.new(0.83, 0.2, 0))
+	attach(handle, newPart("Part", "Lever", Vector3.new(1.15, 0.07, 0.2), silver, Enum.Material.Metal), CFrame.new(0.33, 0.49, 0))
+	local ring = CFrame.new(1.17, 0.3, 0) * CFrame.Angles(math.rad(-35), 0, 0)
+	local sides = {
+		{ "RingTop", Vector3.new(0.42, 0.09, 0.09), CFrame.new(0, 0.18, 0) },
+		{ "RingBottom", Vector3.new(0.42, 0.09, 0.09), CFrame.new(0, -0.18, 0) },
+		{ "RingIn", Vector3.new(0.09, 0.36, 0.09), CFrame.new(-0.165, 0, 0) },
+		{ "RingOut", Vector3.new(0.09, 0.36, 0.09), CFrame.new(0.165, 0, 0) },
+	}
+	for _, side in ipairs(sides) do
+		attach(handle, newPart("Part", side[1], side[2], red, Enum.Material.SmoothPlastic), ring * side[3])
+	end
 	return handle
 end
 
@@ -239,7 +277,6 @@ local REST_HEIGHT: { [string]: number } = {
 	Coin = 0.1,
 	Battery = 0.4,
 	FuelCan = 0.78,
-	GlassShard = 0.25,
 	Flashbang = 0.45,
 }
 
@@ -248,8 +285,6 @@ function ItemFactory.restCFrame(itemType: string, floorPos: Vector3, yaw: number
 	local base = CFrame.new(floorPos + lift) * CFrame.Angles(0, yaw or 0, 0)
 	if itemType == "Coin" then
 		return base * CFrame.Angles(0, 0, math.rad(90)) -- 원판이 바닥에 눕는다
-	elseif itemType == "GlassShard" then
-		return base * CFrame.Angles(0, 0, math.rad(90))
 	end
 	return base
 end

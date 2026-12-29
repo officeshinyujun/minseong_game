@@ -3,7 +3,7 @@
 -- 규칙(게임 계약)
 --   * FuelCan은 역마다 반드시 1~3개. 개당 FuelAmount >= 25 (출발 최소 연료 20, 출발 비용 20 -> 연료통 1개면 항상 다음 출발 가능)
 --   * Battery / Coin은 0개일 수 있다 (둘 다 약 20%).
---   * GlassShard 1~4개, Flashbang 0~1개(희귀).
+--   * Flashbang 0~1개(희귀).
 -- 숫자는 모두 아래 표에서 조절한다. 각 항목은 { 개수, 가중치 }.
 
 local LootPlan = {}
@@ -12,13 +12,12 @@ LootPlan.DEPART_FUEL_MIN = 20 -- 출발 최소 연료 (TrainStateMachine.FUEL_RE
 LootPlan.FUEL_AMOUNT = 25 -- 연료통 하나가 채우는 양 (반드시 DEPART_FUEL_MIN 이상)
 
 -- 아이템 종류 (ItemFactory와 같은 이름)
-LootPlan.TYPES = { "FuelCan", "Battery", "Coin", "GlassShard", "Flashbang" }
+LootPlan.TYPES = { "FuelCan", "Battery", "Coin", "Flashbang" }
 
 LootPlan.WEIGHTS = {
 	FuelCan = { { 1, 30 }, { 2, 45 }, { 3, 25 } },
 	Battery = { { 0, 20 }, { 1, 30 }, { 2, 30 }, { 3, 20 } },
 	Coin = { { 0, 20 }, { 1, 30 }, { 2, 25 }, { 3, 15 }, { 4, 10 } },
-	GlassShard = { { 1, 30 }, { 2, 35 }, { 3, 25 }, { 4, 10 } },
 	Flashbang = { { 0, 65 }, { 1, 35 } },
 }
 
@@ -31,7 +30,6 @@ LootPlan.RANGES = {
 	FuelCan = { 1, 3 },
 	Battery = { 0, 3 },
 	Coin = { 0, 4 },
-	GlassShard = { 1, 4 },
 	Flashbang = { 0, 1 },
 }
 
@@ -52,7 +50,7 @@ local function pickWeighted(weights: { { number } }, rng: () -> number): number
 end
 
 -- station: 역 번호(1~). rng: () -> [0, 1) 난수 함수 (math.random 또는 Random:NextNumber).
--- 반환: { FuelCan = n, Battery = n, Coin = n, GlassShard = n, Flashbang = n }
+-- 반환: { FuelCan = n, Battery = n, Coin = n, Flashbang = n }
 function LootPlan.roll(station: number, rng: (() -> number)?): { [string]: number }
 	local random = rng or math.random
 	local counts: { [string]: number } = {}

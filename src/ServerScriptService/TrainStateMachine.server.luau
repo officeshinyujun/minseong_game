@@ -618,6 +618,11 @@ Players.PlayerAdded:Connect(function(player: Player)
 end)
 
 task.spawn(function()
+	-- 로비에서는 출발하지 않는다: LobbyServer 가 GameStarted 를 켤 때까지 기다린다
+	while Workspace:GetAttribute("GameStarted") ~= true do
+		task.wait(0.2)
+	end
+
 	-- [초기 출발] 시작 위치에서 문을 닫은 채 1역으로 주행 진입
 	stationCount = 1
 	animateDoors(false)
@@ -640,7 +645,7 @@ task.spawn(function()
 
 			local boardingLeft = getBoardingDuration(stationCount)
 			while boardingLeft > 0 do
-				broadcastStatus(TrainState.Boarding, ("%d역 정차 중 - 파밍하세요"):format(stationCount), boardingLeft)
+				broadcastStatus(TrainState.Boarding, ("%d역 - 빨간 연료통을 찾아 열차에 넣으세요"):format(stationCount), boardingLeft)
 				task.wait(1)
 				boardingLeft -= 1
 			end

@@ -1,7 +1,7 @@
 -- LootSystem: 역이 바뀔 때마다 그 역의 수집 아이템을 바닥에 뿌리고, 이전 역의 남은 아이템을 치운다.
 --
 -- 언제: 열차 속성 StationCount = N 이고 TrainState 가 "Arriving" 또는 "Boarding" 이 되면(= 열차가 역에 도착) N역을 한 번만 채운다. 1역부터 적용.
--- 몇 개: LootPlan.roll(N)  (연료통 항상 1~3개, 개당 25 / 배터리 0~3 / 동전 0~4 / 유리 1~4 / 섬광탄 0~1)
+-- 몇 개: LootPlan.roll(N)  (연료통 항상 1~3개, 개당 25 / 배터리 0~3 / 동전 0~4 / 섬광탄 0~1)
 -- 어디에(우선순위):
 --   1) Workspace.StationMap.LootSpawns 파트(속성 LootPool, SpawnChance) - 열차에서 MAX_TRAIN_DISTANCE 안에 있을 때
 --   2) 현재 역 [Model](Workspace.Stations 안, 속성 StationCount == N)의 LootSpawn / SpawnPoint / FuelCanSpawn 파트
@@ -37,7 +37,6 @@ local POOL_PREFERENCE: { [string]: { [string]: number } } = {
 	FuelCan = { Rare = 1.0, Common = 0.8, Coin = 0.5, Battery = 0.5 },
 	Battery = { Battery = 1.0, Common = 0.7, Rare = 0.4, Coin = 0.5 },
 	Coin = { Coin = 1.0, Common = 0.7, Rare = 0.4, Battery = 0.5 },
-	GlassShard = { Common = 1.0, Coin = 0.7, Battery = 0.7, Rare = 0.4 },
 	Flashbang = { Rare = 1.0, Common = 0.6, Coin = 0.3, Battery = 0.3 },
 }
 local DEFAULT_POOL_WEIGHT = 0.5
@@ -362,7 +361,7 @@ local function populateStation(stationNumber: number)
 	local spawned: { [string]: number } = {}
 
 	-- 연료통을 가장 먼저 놓아야 자리가 남아 있다 (필수), 그다음 희귀한 것 순
-	local order = { "FuelCan", "Flashbang", "Battery", "Coin", "GlassShard" }
+	local order = { "FuelCan", "Flashbang", "Battery", "Coin" }
 	for _, itemType in ipairs(order) do
 		local count = counts[itemType] or 0
 		for _ = 1, count do
@@ -388,13 +387,12 @@ local function populateStation(stationNumber: number)
 	end
 
 	print(
-		("[LootSystem] %d역 아이템 배치 (%s): 연료통 %d, 배터리 %d, 동전 %d, 유리 %d, 섬광탄 %d"):format(
+		("[LootSystem] %d역 아이템 배치 (%s): 연료통 %d, 배터리 %d, 동전 %d, 섬광탄 %d"):format(
 			stationNumber,
 			source,
 			spawned.FuelCan or 0,
 			spawned.Battery or 0,
 			spawned.Coin or 0,
-			spawned.GlassShard or 0,
 			spawned.Flashbang or 0
 		)
 	)

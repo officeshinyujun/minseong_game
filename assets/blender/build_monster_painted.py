@@ -44,7 +44,8 @@ BODY, SPIKE, HEAD, EAR = 0, 1, 2, 3
 HEAD_CENTER = Vector((0.0, 7.0, 2.3))      # pre-scale Roblox coordinates
 HEAD_RADII = (0.42, 0.72, 0.55)
 INFO = {}                                    # final-space data the painter needs (filled by build_mesh)
-JOINTS_PRE = {}                              # pre-scale joint positions (shoulders, elbows, neck)
+JOINTS_PRE = {}                              # pre-scale joint positions (shoulders, elbows, neck, hips, knees, toes)
+HIP_Y, FOOT_TOP_Y = 3.9, 0.55                # pre-scale: legs stretch between these two heights to reach the floor
 
 
 # ----------------------------------------------------------------------------- geometry helpers
@@ -172,13 +173,20 @@ def thumb(ob, base, s):
     spike(ob, p2, p2 + Vector((-s * 0.08, -0.32, 0.18)), 0.036, sides=4, jitter=0.0)
 
 
-PIECE_FUSE_TRIS = {"Body": 4600, "ArmL": 800, "ArmR": 800, "ForearmL": 1300, "ForearmR": 1300}
-PIECE_NAMES = ("Body", "Head", "ArmL", "ArmR", "ForearmL", "ForearmR")
+PIECE_FUSE_TRIS = {"Body": 3200, "ArmL": 800, "ArmR": 800, "ForearmL": 1300, "ForearmR": 1300,
+                   "LegL": 500, "LegR": 500, "ShinL": 900, "ShinR": 900}
+PIECE_NAMES = ("Body", "Head", "ArmL", "ArmR", "ForearmL", "ForearmR", "LegL", "LegR", "ShinL", "ShinR")
+LEG_PIECES = ("LegL", "LegR", "ShinL", "ShinR")
+
+
+def stretch_leg_y(y, drop):
+    """Pre-scale height -> height after the legs are lengthened by `drop` (hip fixed, whole foot moves down)."""
+    return y - drop * min(max((HIP_Y - y) / (HIP_Y - FOOT_TOP_Y), 0.0), 1.0)
 
 
 def build_mesh():
     """Builds the monster as separate pieces (Body, Head, ArmL/R = shoulder to elbow, ForearmL/R = elbow to
-    fingertips). Each piece = a "fuse" bmesh (voxel-remeshed into one smooth surface) + a "keep" bmesh
+    fingertips, LegL/R = hip to knee, ShinL/R = knee to toes). Each piece = a "fuse" bmesh (voxel-remeshed into one smooth surface) + a "keep" bmesh
     (spikes, fingers, head, ears: left as-is so thin parts survive). Everything stays in world space for now so
     the texture can be painted from positions; origins are moved to the joints later (place_origins)."""
     parts = {n: (bmesh.new(), bmesh.new()) for n in PIECE_NAMES}      # name -> (fuse, keep)
@@ -191,17 +199,23 @@ def build_mesh():
         side = "L" if s < 0 else "R"
         up_f, up_k = parts["Arm" + side]
         fo_f, fo_k = parts["Forearm" + side]
-        # legs: thigh, knee, shin, ankle, foot
-        hip, knee, ankle, toe = (s * 0.5, 3.9, -0.3), (s * 0.65, 2.1, 0.45), (s * 0.55, 0.4, -0.2), (s * 0.55, 0.0, 0.8)
-        limb(bm, hip, knee, 0.27, 0.20, sides=10, jitter=0.0)
-        limb(bm, knee, ankle, 0.20, 0.12, sides=10, jitter=0.0)
-        limb(bm, ankle, toe, 0.15, 0.07, sides=8, jitter=0.0)
-        joint(bm, hip, 0.36)
-        joint(bm, knee, 0.27)
-        joint(bm, ankle, 0.19)
+        # legs: thigh (LegL/R) | knee, shin, ankle, foot (ShinL/R)
+        th_f = parts["Leg" + side][0]
+        sn_f, sn_k = parts["Shin" + side]
+        hip, knee, ankle, toe = (s * 0.5, HIP_Y, -0.3), (s * 0.65, 2.1, 0.45), (s * 0.55, 0.4, -0.2), (s * 0.55, 0.0, 0.8)
+        JOINTS_PRE["Leg" + side] = Vector(hip)
+        JOINTS_PRE["Shin" + side] = Vector(knee)
+        JOINTS_PRE["Toe" + side] = Vector(toe)
+        limb(th_f, hip, knee, 0.27, 0.20, sides=10, jitter=0.0)
+        limb(sn_f, knee, ankle, 0.20, 0.12, sides=10, jitter=0.0)
+        limb(sn_f, ankle, toe, 0.15, 0.07, sides=8, jitter=0.0)
+        joint(th_f, hip, 0.36)
+        joint(th_f, knee, 0.27)
+        joint(sn_f, knee, 0.27)                                                  # same sphere again: no gap at the knee
+        joint(sn_f, ankle, 0.19)
         for dx in (-0.15, 0.0, 0.15):
-            spike(ob, (s * 0.55 + dx, 0.12, 0.7), (s * 0.55 + dx * 2.2, 0.0, 1.45), 0.07, sides=4)
-        spike(ob, (s * 0.65, 2.1, 0.45), (s * 0.7, 2.25, 1.35), 0.14)
+            spike(sn_k, (s * 0.55 + dx, 0.12, 0.7), (s * 0.55 + dx * 2.2, 0.0, 1.45), 0.07, sides=4)
+        spike(sn_k, knee, (s * 0.7, 2.25, 1.35), 0.14)
 
         # arms: shoulder, upper arm, elbow | forearm, wrist, palm, fingers
         sh = (s * 0.8, 6.35, 0.5)
@@ -254,7 +268,19 @@ def build_mesh():
         c = HEAD_CENTER + Vector((s * 0.54, 0.12, -0.20))     # outside the skull so the ear is not buried
         ears.append(human_ear(hd, c, (s * 1.0, -0.15, 0.80), height=1.3, width=0.9))
 
-    # fit: scale, feet on the floor
+    # the long claws hang lower than the feet: lengthen the legs (only) until the feet share the floor with them
+    lows = {n: min(v.co.y for b in pair for v in b.verts) for n, pair in parts.items()}
+    drop = min(lows[n] for n in LEG_PIECES) - min(lows.values())
+    for n in LEG_PIECES:
+        for b in parts[n]:
+            for v in b.verts:
+                v.co.y = stretch_leg_y(v.co.y, drop)
+    for k, p in JOINTS_PRE.items():
+        if k[:-1] in ("Shin", "Toe"):
+            p.y = stretch_leg_y(p.y, drop)
+    print("LEGS lengthened by %.2f studs" % (drop * HEIGHT_SCALE))
+
+    # fit: scale, lowest point on the floor
     allb = [b for pair in parts.values() for b in pair]
     for b in allb:
         bmesh.ops.scale(b, vec=Vector((HEIGHT_SCALE,) * 3), verts=b.verts[:])
@@ -596,9 +622,13 @@ def root_joint(name):
 
 
 def pose_matrices(P):
-    """P: body (pitch about the feet), head (pitch), and per root-side (+1 = +X, -1 = -X): sh, abd, el."""
-    mb = rx(P.get("body", 0.0))
+    """P: body (pitch about the hips; the legs stay planted), head (pitch), and per root-side (+1 = +X,
+    -1 = -X): sh, abd, el."""
+    hips = (root_joint("LegL") + root_joint("LegR")) / 2
+    mb = about(hips, rx(P.get("body", 0.0)))
     out = {"Body": mb}
+    for leg in LEG_PIECES:
+        out[leg] = Matrix.Identity(4)
     out["Head"] = mb @ about(root_joint("Head"), rx(P.get("head", 0.0)))
     for side_name in ("L", "R"):
         js = root_joint("Arm" + side_name)
