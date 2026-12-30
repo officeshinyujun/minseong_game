@@ -35,3 +35,9 @@ Older imports still work: the 6-piece model keeps its rigid legs, and `mode: SIN
 in ServerStorage (whole-body animation only).
 If the log says `pivot not preserved ... joint position estimated`, the importer lost the piece pivots; limbs still move but
 pivot slightly off (check the knees and hips first).
+
+## Fuel can (`FuelCan.fbx`)
+Rebuild: `$B --background --python assets/blender/build_fuelcan.py` (single mesh, 1.31 x 1.96 x 0.6 studs, 1442 tris).
+In the place it is a MeshPart named `FuelCan_Painted` in ServerStorage (uploaded Model asset 133367015966647, TextureID = Image asset 98722768269347);
+`ItemFactory.luau` welds it over the invisible Handle. Without it the part-built can is used.
+

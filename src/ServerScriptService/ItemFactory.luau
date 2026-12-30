@@ -10,6 +10,7 @@
 -- 줍기 규칙(giveTool): 슬롯 5칸, 스택 가능 타입(Coin/Battery/Flashbang)은 이미 들고 있으면 Quantity만 늘고 슬롯을 쓰지 않는다. FuelCan은 스택 안 됨.
 
 local CollectionService = game:GetService("CollectionService")
+local ServerStorage = game:GetService("ServerStorage")
 local Workspace = game:GetService("Workspace")
 
 local ItemFactory = {}
@@ -131,10 +132,22 @@ BUILDERS.Battery = function(tool: Tool): BasePart
 	return handle
 end
 
--- 연료통: 빨간 몸통 + 앞뒤 X자 돋을새김 + 틈이 보이는 손잡이 + 기운 주둥이
+-- 메시 경계상자 중심이 몸통(Handle) 중심에서 떨어진 거리. 180도 돌리면 라벨이 드는 사람 쪽(+Z), 주둥이가 +X
+local FUEL_CAN_SKIN_OFFSET = CFrame.new(0.054, 0.228, 0) * CFrame.Angles(0, math.pi, 0)
+
+-- 연료통: ServerStorage.FuelCan_Painted(assets/blender/build_fuelcan.py 메시)가 있으면 그것,
+-- 없으면 파트로: 빨간 몸통 + 앞뒤 X자 돋을새김 + 틈이 보이는 손잡이 + 기운 주둥이
 BUILDERS.FuelCan = function(tool: Tool): BasePart
 	local handle = newPart("Part", "Handle", Vector3.new(1.2, 1.5, 0.6), Color3.fromRGB(222, 38, 30), Enum.Material.SmoothPlastic)
 	handle.Parent = tool
+	local template = ServerStorage:FindFirstChild("FuelCan_Painted")
+	if template and template:IsA("MeshPart") then
+		handle.Transparency = 1 -- 히트박스/손잡이 역할만
+		local skin = template:Clone()
+		skin.Name = "Skin"
+		attach(handle, skin, FUEL_CAN_SKIN_OFFSET)
+		return handle
+	end
 	local emboss = Color3.fromRGB(122, 14, 12)
 	for _, z in ipairs({ 0.31, -0.31 }) do
 		for _, deg in ipairs({ 50, -50 }) do

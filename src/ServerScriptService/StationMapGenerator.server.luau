@@ -11,8 +11,10 @@
 local CollectionService = game:GetService("CollectionService")
 local Workspace = game:GetService("Workspace")
 local ServerStorage = game:GetService("ServerStorage")
+local TextService = game:GetService("TextService")
 
 local StationLayout = require(script.Parent:WaitForChild("StationLayout"))
+local StationDetail = require(script.Parent:WaitForChild("StationDetail")) -- 승강장 장식과 형광등
 
 local MODULE_FOLDER_NAME = "StationModules"
 
@@ -112,9 +114,23 @@ type WallStyle = {
 	bandY: number?,
 	upper: Color3?,
 	upperY: number?,
+	skirtMat: Enum.Material?,
+	-- 벽 몸체 조각이 하나 만들어질 때마다 (장식 덧입히기)
+	onPiece: ((parent: Instance, body: BasePart, axis: string, center: number, s: number, e: number, y0: number, y1: number, inward: number) -> ())?,
 }
 
-local STYLE_PLATFORM: WallStyle = { skirt = COL.skirt, band = COL.line, bandY = 8, upper = COL.tileUpper, upperY = 15 }
+local STYLE_PLATFORM: WallStyle = {
+	skirt = Color3.fromRGB(48, 48, 46),
+	skirtMat = Enum.Material.Granite,
+	band = Color3.fromRGB(34, 104, 72),
+	bandY = 8,
+	upper = Color3.fromRGB(74, 76, 72),
+	upperY = 15,
+	onPiece = function(parent, body, axis, center, s, e, y0, y1, inward)
+		body.Reflectance = 0.03
+		StationDetail.wallPiece(parent, axis, center, HALF_WALL * 0.5, s, e, y0, y1, inward)
+	end,
+}
 local STYLE_CONCOURSE: WallStyle = { skirt = COL.skirt, band = COL.line, bandY = 7, upper = COL.tileUpper, upperY = 13 }
 local STYLE_CORRIDOR: WallStyle = { skirt = COL.skirt, band = COL.lineDark, bandY = 6 }
 local STYLE_MAINT: WallStyle = {
@@ -127,7 +143,7 @@ local STYLE_MAINT: WallStyle = {
 
 -- 방 종류별 벽/바닥 모양
 local ROOM_LOOK = {
-	platform = { color = COL.tile, mat = MAT_TILE, style = STYLE_PLATFORM, floor = COL.floorPlat, floorMat = MAT_TILE },
+	platform = { color = Color3.fromRGB(186, 188, 176), mat = MAT_SMOOTH, style = STYLE_PLATFORM, floor = Color3.fromRGB(84, 86, 82), floorMat = Enum.Material.Granite },
 	concourse = { color = COL.tile, mat = MAT_TILE, style = STYLE_CONCOURSE, floor = COL.floorConc, floorMat = MAT_TILE },
 	gate = { color = COL.tile, mat = MAT_TILE, style = STYLE_CONCOURSE, floor = COL.floorConc, floorMat = MAT_TILE },
 	maintenance = { color = COL.concrete, mat = Enum.Material.Concrete, style = STYLE_MAINT, floor = COL.floorMaint, floorMat = Enum.Material.Concrete },
@@ -175,6 +191,8 @@ local function countPart()
 		task.wait()
 	end
 end
+
+StationDetail.init(toWorldCFrame, countPart)
 
 local function makePart(
 	parent: Instance,
@@ -256,11 +274,47 @@ local function addLight(part: BasePart, brightness: number, range: number, color
 	return light
 end
 
+-- TextScaled 는 긴 한 줄을 멋대로 접어 낱말을 끊는다. 줄바꿈은 글에 적은 "\n" 만 쓰고, 크기는 판에 맞게 직접 잰다.
+local SIGN_PIXELS_PER_STUD = 50
+local SIGN_FONT = Font.fromId(12187361718, Enum.FontWeight.ExtraBold) -- Nanum Gothic
+local lineWidths: { [string]: number } = {} -- 글자 크기 100 일 때 한 줄의 폭
+
+local function lineWidth(line: string): number
+	local width = lineWidths[line]
+	if not width then
+		local params = Instance.new("GetTextBoundsParams")
+		params.Text = line
+		params.Font = SIGN_FONT
+		params.Size = 100
+		-- 글꼴을 못 받아도 역 짓기가 실패하지 않게: 글자 수로 넉넉히 어림한다
+		local ok, bounds = pcall(TextService.GetTextBoundsAsync, TextService, params)
+		if not ok then
+			return 100 * utf8.len(line)
+		end
+		width = bounds.X
+		lineWidths[line] = width
+	end
+	return width
+end
+
+local function fitTextSize(text: string, boxWidth: number, boxHeight: number): number
+	local lines = string.split(text, "\n")
+	local widest = 1
+	for _, line in lines do
+		widest = math.max(widest, lineWidth(line))
+	end
+	-- 100 은 Roblox 의 TextSize 상한. 0.95 는 글꼴 폭 오차 여유
+	return math.floor(math.min(100, boxHeight / #lines, boxWidth * 100 / widest * 0.95))
+end
+
 local function addTextGui(part: BasePart, face: Enum.NormalId, text: string, textColor: Color3, glow: number?)
+	local side = face == Enum.NormalId.Left or face == Enum.NormalId.Right
+	local faceWidth = side and part.Size.Z or part.Size.X
+	local textSize = fitTextSize(text, faceWidth * SIGN_PIXELS_PER_STUD * 0.94, part.Size.Y * SIGN_PIXELS_PER_STUD * 0.84)
 	local gui = Instance.new("SurfaceGui")
 	gui.Face = face
 	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-	gui.PixelsPerStud = 30
+	gui.PixelsPerStud = SIGN_PIXELS_PER_STUD
 	if glow then
 		gui.LightInfluence = 0
 		gui.Brightness = glow
@@ -273,9 +327,8 @@ local function addTextGui(part: BasePart, face: Enum.NormalId, text: string, tex
 	label.BackgroundTransparency = 1
 	label.Text = text
 	label.TextColor3 = textColor
-	label.TextScaled = true
-	label.TextWrapped = true
-	label.Font = Enum.Font.GothamBold
+	label.TextSize = textSize
+	label.FontFace = SIGN_FONT
 	label.Parent = gui
 end
 
@@ -307,7 +360,7 @@ local function faceX(dir: number): Enum.NormalId
 	return dir > 0 and Enum.NormalId.Right or Enum.NormalId.Left
 end
 
-local function scatterGrime(parent: Instance, count: number, x0: number, x1: number, z0: number, z1: number)
+local function scatterGrime(parent: Instance, count: number, x0: number, x1: number, z0: number, z1: number, faint: boolean?)
 	if x0 > x1 then
 		x0, x1 = x1, x0
 	end
@@ -323,13 +376,29 @@ local function scatterGrime(parent: Instance, count: number, x0: number, x1: num
 		local x = drng:range(x0 + w * 0.5, x1 - w * 0.5)
 		local z = drng:range(z0 + d * 0.5, z1 - d * 0.5)
 		local top = 0.03 + (i % 5) * 0.004
-		local stain = box(parent, "Grime", x - w * 0.5, x + w * 0.5, 0, top, z - d * 0.5, z + d * 0.5, COL.grime, MAT_SMOOTH, false, drng:range(0.4, 0.72))
-		decor(stain)
-		if i % 6 == 0 then
-			-- 물 고인 자국
-			stain.Color = Color3.fromRGB(18, 22, 24)
-			stain.Reflectance = 0.25
-			stain.Transparency = 0.35
+		local alpha = drng:range(0.72, 0.86)
+		local wet = i % 6 == 0 -- 물 고인 자국
+		-- 네모난 판은 바닥의 구멍처럼 보인다: 크기가 다른 옅은 원 셋을 겹쳐 얼룩 모양을 만든다
+		local base = math.min(w, d)
+		for k, blot in { { 0, 0, 1 }, { 0.34, 0.16, 0.7 }, { -0.28, -0.22, 0.55 } } do
+			local height = top + k * 0.001
+			local stain = makePart(
+				parent,
+				"Grime",
+				Vector3.new(height, base * blot[3], base * blot[3]),
+				toWorldCFrame(CFrame.new(x + blot[1] * w, height / 2, z + blot[2] * d) * CFrame.Angles(0, 0, math.rad(90))),
+				if wet then Color3.fromRGB(18, 22, 24) else COL.grime,
+				MAT_SMOOTH,
+				false,
+				if wet then 0.6 else alpha
+			)
+			stain.Shape = Enum.PartType.Cylinder
+			if wet then
+				stain.Reflectance = faint and 0.12 or 0.15
+			elseif faint then
+				stain.Transparency = math.max(alpha, 0.9)
+			end
+			decor(stain)
 		end
 	end
 end
@@ -359,15 +428,14 @@ local function wallSlab(
 	color: Color3,
 	mat: Enum.Material,
 	collide: boolean
-)
+): Part?
 	if e - s < 0.05 or y1 - y0 < 0.05 then
-		return
+		return nil
 	end
 	if axis == "X" then
-		box(parent, name, s, e, y0, y1, fixed + off - t * 0.5, fixed + off + t * 0.5, color, mat, collide, 0)
-	else
-		box(parent, name, fixed + off - t * 0.5, fixed + off + t * 0.5, y0, y1, s, e, color, mat, collide, 0)
+		return box(parent, name, s, e, y0, y1, fixed + off - t * 0.5, fixed + off + t * 0.5, color, mat, collide, 0)
 	end
+	return box(parent, name, fixed + off - t * 0.5, fixed + off + t * 0.5, y0, y1, s, e, color, mat, collide, 0)
 end
 
 -- 벽 몸체(중심 fixed, 반두께 half)의 sign 쪽 면 장식
@@ -391,7 +459,7 @@ local function applyWallStyle(
 	local off = sign * (half + 0.2)
 	if not isLintel then
 		if style.skirt then
-			wallSlab(parent, name .. "_Skirt", axis, fixed, s, e, 0, 1.2, off, 0.2, style.skirt, MAT_SMOOTH, false)
+			wallSlab(parent, name .. "_Skirt", axis, fixed, s, e, 0, 1.2, off, 0.2, style.skirt, style.skirtMat or MAT_SMOOTH, false)
 		end
 		if style.band then
 			local by = style.bandY or 8
@@ -423,9 +491,12 @@ local function buildHalfWall(parent: Instance, name: string, wall: any, height: 
 		end
 		idx += 1
 		local pname = string.format("%s_%d", name, idx)
-		wallSlab(parent, pname, wall.axis, center, s, e, y0, y1, 0, HALF_WALL, mainColor, mainMat, true)
+		local body = wallSlab(parent, pname, wall.axis, center, s, e, y0, y1, 0, HALF_WALL, mainColor, mainMat, true)
 		if style then
 			applyWallStyle(parent, pname, wall.axis, center, HALF_WALL * 0.5, s, e, y0, y1, isLintel, wall.inward, style)
+			if style.onPiece and body then
+				style.onPiece(parent, body, wall.axis, center, s, e, y0, y1, wall.inward)
+			end
 		end
 	end
 	local cursor = wall.lo
@@ -540,24 +611,35 @@ local function hangingBulb(parent: Instance, name: string, x: number, z: number,
 	end
 end
 
-local function stationPillar(parent: Instance, name: string, x: number, z: number, height: number)
-	local h = 2.1
-	box(parent, name, x - h, x + h, 0, height, z - h, z + h, COL.tile, MAT_TILE, true, 0)
-	box(parent, name .. "_Skirt", x - h - 0.2, x + h + 0.2, 0, 1.2, z - h - 0.2, z + h + 0.2, COL.skirt, MAT_SMOOTH, false, 0)
-	box(parent, name .. "_Band", x - h - 0.15, x + h + 0.15, 8, 9.4, z - h - 0.15, z + h + 0.15, COL.line, MAT_SMOOTH, false, 0)
-	box(parent, name .. "_Upper", x - h - 0.1, x + h + 0.1, 14, height, z - h - 0.1, z + h + 0.1, COL.tileUpper, Enum.Material.Concrete, false, 0)
+local PILLAR_HALF = 2.1
+
+-- aged: 승강장 기둥 (바랜 타일 + 스테인리스 걸레받이). 줄눈 등은 StationDetail.pillars 가 덧붙인다.
+local function stationPillar(parent: Instance, name: string, x: number, z: number, height: number, aged: boolean?)
+	local h = PILLAR_HALF
+	local body = box(parent, name, x - h, x + h, 0, height, z - h, z + h, aged and Color3.fromRGB(176, 178, 164) or COL.tile, aged and MAT_SMOOTH or MAT_TILE, true, 0)
+	box(parent, name .. "_Skirt",x - h - 0.2, x + h + 0.2, 0, 1.2, z - h - 0.2, z + h + 0.2, aged and Color3.fromRGB(150, 154, 156) or COL.skirt, aged and Enum.Material.DiamondPlate or MAT_SMOOTH, false, 0)
+	local band = box(parent, name .. "_Band", x - h - 0.15, x + h + 0.15, 8, 9.4, z - h - 0.15, z + h + 0.15, aged and Color3.fromRGB(34, 104, 72) or COL.line, MAT_SMOOTH, false, 0)
+	box(parent, name .. "_Upper", x - h - 0.1, x + h + 0.1, 14, height, z - h - 0.1, z + h + 0.1, aged and Color3.fromRGB(74, 76, 72) or COL.tileUpper, Enum.Material.Concrete, false, 0)
+	if aged then
+		body.Reflectance = 0.04
+		band.Reflectance = 0.04
+	end
 end
 
 -- 벤치: yawDeg 0 이면 앉은 사람이 -Z(선로 쪽)를 본다. 등받이는 로컬 +Z.
-local function bench(parent: Instance, name: string, x: number, z: number, yawDeg: number)
+local function bench(parent: Instance, name: string, x: number, z: number, yawDeg: number, wooden: boolean?)
 	local base = CFrame.new(x, 0, z) * CFrame.Angles(0, math.rad(yawDeg), 0)
 	local function piece(pn: string, size: Vector3, offset: Vector3, color: Color3, mat: Enum.Material)
-		makePart(parent, pn, size, toWorldCFrame(base * CFrame.new(offset)), color, mat, true, 0)
+		local p = makePart(parent, pn, size, toWorldCFrame(base * CFrame.new(offset)), color, mat, true, wooden and 1 or 0)
+		p.CastShadow = not wooden
 	end
 	piece(name .. "_Seat", Vector3.new(6, 0.4, 1.8), Vector3.new(0, 1.7, -0.1), COL.metal, Enum.Material.Metal)
 	piece(name .. "_Back", Vector3.new(6, 1.8, 0.3), Vector3.new(0, 2.8, 0.85), COL.metal, Enum.Material.Metal)
 	piece(name .. "_LegL", Vector3.new(0.4, 1.5, 1.6), Vector3.new(-2.4, 0.75, 0), COL.darkMetal, Enum.Material.Metal)
 	piece(name .. "_LegR", Vector3.new(0.4, 1.5, 1.6), Vector3.new(2.4, 0.75, 0), COL.darkMetal, Enum.Material.Metal)
+	if wooden then
+		StationDetail.bench(parent, base)
+	end
 end
 
 local function trashBin(parent: Instance, name: string, x: number, z: number)
@@ -655,7 +737,7 @@ local function attachRouteMap(part: BasePart, face: Enum.NormalId, stations: { s
 
 		local label = Instance.new("TextLabel")
 		label.AnchorPoint = Vector2.new(0.5, 0)
-		label.Size = UDim2.fromScale(0.16, 0.2)
+		label.Size = UDim2.fromScale(0.14, 0.2)
 		label.Position = UDim2.fromScale(px, 0.64)
 		label.BackgroundTransparency = 1
 		label.Text = stationName
@@ -691,17 +773,17 @@ end
 
 local AD_TEXTS = {
 	"분실물 센터\nLOST & FOUND",
-	"막차 이후 승강장에 머무르지 마십시오",
-	"돌아오지 않은 승객을 찾습니다",
-	"밝은 내일, 메트로",
+	"막차 이후 승강장에\n머무르지 마십시오",
+	"돌아오지 않은\n승객을 찾습니다",
+	"밝은 내일,\n메트로",
 	"지하철 안전 수칙\n선로에 내려가지 마십시오",
 	"야간 점검 구간\nNIGHT MAINTENANCE",
 	"24시간 운행 중단 안내\n자세한 사항은 역무실로",
 	"메트로 정기권",
-	"다음 열차는 오지 않습니다",
+	"다음 열차는\n오지 않습니다",
 	"메트로 고객센터\n1234-5678",
-	"소리를 내지 마십시오",
-	"이 역은 폐쇄되었습니다",
+	"소리를\n내지 마십시오",
+	"이 역은\n폐쇄되었습니다",
 }
 
 local function adText(): string
@@ -709,6 +791,16 @@ local function adText(): string
 end
 
 -- ── 승강장 ────────────────────────────────────────────────────────────
+-- 눈에 보이는 선로 바닥 높이 (맵 로컬). Workspace.Baseplate 가 구덩이(바닥 -4)를 덮고 있으면 그 윗면.
+local function visibleTrackBed(): number
+	local baseplate = Workspace:FindFirstChild("Baseplate")
+	if not (baseplate and baseplate:IsA("BasePart")) then
+		return -4
+	end
+	local top = baseplate.Position.Y + baseplate.Size.Y / 2 - ARRIVAL_ORIGIN.Y
+	return math.clamp(top, -4, -1.5)
+end
+
 local function buildTrack(platformModel: Model)
 	local len = TRACK_HALF_LENGTH * 2
 	makePart(
@@ -716,13 +808,14 @@ local function buildTrack(platformModel: Model)
 		"TrackPit",
 		Vector3.new(len, 1, PIT_HALF_WIDTH * 2),
 		toWorldCFrame(CFrame.new(0, -4.5, TRACK_Z)),
-		COL.ballast,
-		Enum.Material.Slate,
+		Color3.fromRGB(52, 47, 42),
+		Enum.Material.Pebble,
 		true,
 		0
 	)
+	-- Rail/Sleeper 는 충돌용으로만 남기고 숨긴다. 보이는 I형 레일과 침목은 StationDetail.track
 	for _, railOff in ipairs({ -RAIL_OFFSET, RAIL_OFFSET }) do
-		makePart(
+		local rail = makePart(
 			platformModel,
 			"Rail",
 			Vector3.new(len, 0.6, 0.8),
@@ -730,8 +823,9 @@ local function buildTrack(platformModel: Model)
 			COL.rail,
 			Enum.Material.Metal,
 			true,
-			0
+			1
 		)
+		rail.CastShadow = false
 	end
 
 	-- 제3궤조 (승강장 반대편) + 덮개
@@ -741,9 +835,12 @@ local function buildTrack(platformModel: Model)
 	local ties = ensureFolder(platformModel, "Sleepers")
 	local x = -TRACK_HALF_LENGTH + 2.5
 	while x <= TRACK_HALF_LENGTH - 2.5 do
-		box(ties, "Sleeper", x - 0.45, x + 0.45, -4.0, -3.7, TRACK_Z - 5.6, TRACK_Z + 5.6, Color3.fromRGB(58, 54, 50), Enum.Material.Concrete, true, 0)
+		local tie = box(ties, "Sleeper", x - 0.45, x + 0.45, -4.0, -3.7, TRACK_Z - 5.6, TRACK_Z + 5.6, Color3.fromRGB(58, 54, 50), Enum.Material.Concrete, true, 1)
+		tie.CastShadow = false
 		x += 5
 	end
+
+	StationDetail.track(platformModel, RAIL_OFFSET, visibleTrackBed())
 end
 
 local function buildVault(platformModel: Model)
@@ -805,7 +902,7 @@ local function buildEscalator(parent: Instance, s: number, zWall: number)
 	box(folder, "EscalatorVoid", s * (xTop - 0.1), s * xTop, 7, 16, z(-11.4), z(-2.6), COL.void, MAT_SMOOTH, false, 0)
 
 	-- 아래쪽 출입 차단 게이트 (점검중)
-	local gate = box(folder, "OutOfServiceGate", s * (xLow - 0.4), s * (xLow - 0.1), 0, 3.6, z(-12), z(-1.8), Color3.fromRGB(150, 124, 40), Enum.Material.Metal, true, 0)
+	local gate = box(folder, "OutOfServiceGate", s * (xLow - 1.4), s * (xLow - 1.1), 0, 3.6, z(-12), z(-1.8), Color3.fromRGB(150, 124, 40), Enum.Material.Metal, true, 0)
 	addTextGui(gate, s > 0 and Enum.NormalId.Left or Enum.NormalId.Right, "점검중\nOUT OF SERVICE", Color3.fromRGB(20, 20, 20), nil)
 
 	makeSign(folder, "EscalatorSign", s * (xLow + 1), s * (xLow + 11), 12.5, 14.5, z(-12.6), z(-12.2), { Enum.NormalId.Front }, COL.signNavy, COL.signText, "대합실 · 출구  CONCOURSE", 0.6)
@@ -827,9 +924,10 @@ local function buildArrivalPlatform(zonesFolder: Instance, room: any): Model
 	local platD = room.z1
 
 	-- 바닥: 선로 북쪽 턱 + 승강장 (윗면 Y = 0, 선로 구덩이 Z[-11, 11] 는 비움)
-	floorSlab(platformModel, -100, 100, -14, -PIT_HALF_WIDTH, 5, COL.floorPlat, Enum.Material.Concrete)
-	floorSlab(platformModel, -100, 100, PIT_HALF_WIDTH, platD, 5, COL.floorPlat, MAT_TILE)
-	ceilingSlab(platformModel, -100, 100, -14, platD, H.platform)
+	local look = ROOM_LOOK.platform
+	floorSlab(platformModel, -100, 100, -14, -PIT_HALF_WIDTH, 5, look.floor, look.floorMat).Reflectance = 0.04
+	floorSlab(platformModel, -100, 100, PIT_HALF_WIDTH, platD, 5, look.floor, look.floorMat).Reflectance = 0.04
+	ceilingSlab(platformModel, -100, 100, -14, platD, H.platform).Color = Color3.fromRGB(52, 54, 54)
 
 	buildTrack(platformModel)
 	buildVault(platformModel)
@@ -837,31 +935,36 @@ local function buildArrivalPlatform(zonesFolder: Instance, room: any): Model
 	makePart(
 		platformModel,
 		"PlatformSafetyLine",
-		Vector3.new(200, 0.15, 1.5),
-		toWorldCFrame(CFrame.new(0, 0.08, TRACK_Z + SAFETY_LINE_OFFSET)),
-		COL.safety,
-		Enum.Material.SmoothPlastic,
+		Vector3.new(200, 0.08, 0.7),
+		toWorldCFrame(CFrame.new(0, 0.04, TRACK_Z + SAFETY_LINE_OFFSET)),
+		Color3.fromRGB(178, 142, 40),
+		Enum.Material.Concrete,
 		false,
 		0
 	)
-	local tactile = box(platformModel, "TactilePaving", -100, 100, 0, 0.12, TRACK_Z + 13.0, TRACK_Z + 14.2, COL.tactile, Enum.Material.DiamondPlate, false, 0)
-	tactile.CanQuery = false
+	StationDetail.platformFloor(platformModel, platD) -- 경계석, 점자블록, 발빠짐 주의, 바닥 줄눈
 
 	-- 벽 (북쪽 = 선로 벽, 남쪽 = 대합실 출입구, 동/서 = 터널 입구 + 기계실 문)
 	buildRoomWalls(platformModel, room, ROOM_LOOK.platform)
 
 	-- 기둥 2열 (열차 구역 밖, Z >= 40)
 	local pillars = ensureFolder(platformModel, "Pillars")
-	for _, p in ipairs(propsOf(room.id, "pillar")) do
-		stationPillar(pillars, string.format("Pillar_%d_%d", p.x, p.z), p.x, p.z, H.platform)
+	local pillarProps = propsOf(room.id, "pillar")
+	for _, p in ipairs(pillarProps) do
+		stationPillar(pillars, string.format("Pillar_%d_%d", p.x, p.z), p.x, p.z, H.platform, true)
 	end
 	for _, p in ipairs(propsOf(room.id, "firecab")) do
 		-- 소화기함 (뒷줄 기둥 북쪽 면)
-		box(pillars, "FireCabinet", p.x - 0.9, p.x + 0.9, 3.5, 6, p.z - 2.7, p.z - 2.1, Color3.fromRGB(150, 32, 28), MAT_SMOOTH, false, 0)
+		box(pillars, "FireCabinet", p.x - 0.9, p.x + 0.9, 3.5, 6, p.z - 2.7, p.z - 2.1, Color3.fromRGB(128, 30, 26), Enum.Material.Metal, false, 0)
 	end
+	StationDetail.pillars(platformModel, pillarProps, PILLAR_HALF)
+	StationDetail.ceiling(platformModel, pillarProps, platD)
+	StationDetail.trackWall(platformModel)
 
 	return platformModel
 end
+
+local FADED_PAPER = Color3.fromRGB(170, 166, 148) -- 바랜 광고 종이
 
 local function buildPlatformProps(propsFolder: Instance, room: any)
 	local furniture = ensureFolder(propsFolder, "PlatformFurniture")
@@ -880,7 +983,7 @@ local function buildPlatformProps(propsFolder: Instance, room: any)
 	end
 	for _, p in ipairs(propsOf(room.id)) do
 		if p.kind == "bench" then
-			bench(furniture, nextName("Bench"), p.x, p.z, p.yaw)
+			bench(furniture, nextName("Bench"), p.x, p.z, p.yaw, true)
 		elseif p.kind == "trash" then
 			trashBin(furniture, nextName("TrashBin"), p.x, p.z)
 		elseif p.kind == "vending" then
@@ -890,22 +993,36 @@ local function buildPlatformProps(propsFolder: Instance, room: any)
 		end
 	end
 
-	-- 천장 조명 3열
+	-- 천장 조명 3열: 형광관. 손전등 없이도 길은 보여야 하므로, 같은 줄에서 옆 등끼리나 한 칸의 세 줄이 모두 꺼지지 않게 한다
+	local deadInColumn = {}
 	for j, lz in ipairs(info.lampRows) do
-		for k = 0, 11 do
-			local lx = -88 + k * 16
-			ceilingLamp(lamps, string.format("PlatformLamp_%d_%d", j, k + 1), lx, lz, H.platform, 8, lampState(), 0.9, 30)
+		local previousDead = false
+		for k = 1, 12 do
+			local state = lampState()
+			if (k + 2 * j) % 5 == 0 then -- 손상도와 상관없이 늘 고장 난 등 (명암 대비)
+				state = "dead"
+			end
+			if state == "dead" and (previousDead or (deadInColumn[k] or 0) >= #info.lampRows - 1) then
+				state = "dim"
+			end
+			previousDead = state == "dead"
+			if previousDead then
+				deadInColumn[k] = (deadInColumn[k] or 0) + 1
+			end
+			-- 그림자를 만드는 등은 6개까지
+			local shadows = (j == 2 and (k == 2 or k == 5 or k == 8)) or (j == 1 and (k == 4 or k == 7 or k == 10))
+			StationDetail.lamp(lamps, string.format("PlatformLamp_%d_%d", j, k), -88 + (k - 1) * 16, lz, H.platform, state, shadows)
 		end
 	end
 
 	-- 선로 쪽 벽 (Z = -14, 안쪽 면 -12.5): 역명판, 광고, 벽등, 케이블 트레이
 	for _, nx in ipairs({ -60, 0, 60 }) do
-		local board = makeSign(signs, "StationNameBoard", nx - 9, nx + 9, 6, 11, -12.2, -11.8, { Enum.NormalId.Back }, Color3.fromRGB(226, 230, 224), Color3.fromRGB(28, 30, 32), string.format("제%d역\nSTATION %02d", station, station), nil)
-		board.Name = "StationSign"
-		box(signs, "StationNameStripe", nx - 9, nx + 9, 5.4, 6, -12.2, -11.8, COL.line, MAT_SMOOTH, false, 0)
+		local board = box(signs, "StationSign", nx - 9, nx + 9, 6, 11, -12.2, -11.8, Color3.fromRGB(214, 216, 208), MAT_SMOOTH, false, 0)
+		StationDetail.stationSign(signs, board, Vector3.new(nx, 8.5, -12), station)
+		box(signs, "StationNameStripe", nx - 9, nx + 9, 5.4, 6, -12.2, -11.8, Color3.fromRGB(34, 104, 72), MAT_SMOOTH, false, 0)
 	end
 	for i, ax in ipairs({ -84, -32, 32, 84 }) do
-		lightBox(signs, string.format("TrackAd_%d", i), ax - 6.3, ax + 6.3, 5, 12, -12.2, -11.7, Enum.NormalId.Back, adText(), Color3.fromRGB(196, 200, 188), drng:chance(0.6 - plan.damage * 0.5))
+		lightBox(signs, string.format("TrackAd_%d", i), ax - 6.3, ax + 6.3, 5, 12, -12.2, -11.7, Enum.NormalId.Back, adText(), FADED_PAPER, drng:chance(0.6 - plan.damage * 0.5))
 	end
 	for i, wx in ipairs({ -75, -45, -15, 15, 45, 75 }) do
 		box(lamps, "WallLampHousing", wx - 1.5, wx + 1.5, 15, 16, -12.2, -11.5, COL.darkMetal, Enum.Material.Metal, false, 0)
@@ -913,7 +1030,7 @@ local function buildPlatformProps(propsFolder: Instance, room: any)
 		local lens = box(lamps, "WallLamp" .. i, wx - 1.2, wx + 1.2, 15.2, 15.8, -11.5, -11.3, dead and COL.deadLamp or Color3.fromRGB(236, 214, 170), dead and MAT_SMOOTH or Enum.Material.Neon, false, 0)
 		lens.Name = "WallLamp"
 		if not dead then
-			addLight(lens, 0.6, 18, Color3.fromRGB(230, 210, 170))
+			addLight(lens, 0.9, 20, Color3.fromRGB(232, 210, 170))
 		end
 	end
 	box(propsFolder, "TrackCableTray", -98.5, 98.5, 13.3, 13.6, -12.2, -11.2, COL.darkMetal, Enum.Material.Metal, false, 0)
@@ -960,7 +1077,7 @@ local function buildPlatformProps(propsFolder: Instance, room: any)
 				attachRouteMap(map, Enum.NormalId.Front, routeNames, routeCurrent)
 			elseif ads < 2 then
 				ads += 1
-				lightBox(signs, "SouthAd", x - half, x + half, 5, 11, southFace - 0.8, southFace - 0.3, Enum.NormalId.Front, adText(), Color3.fromRGB(190, 192, 180), false)
+				lightBox(signs, "SouthAd", x - half, x + half, 5, 11, southFace - 0.8, southFace - 0.3, Enum.NormalId.Front, adText(), FADED_PAPER, false)
 			end
 			-- 같은 자리에 겹치지 않게 근처 후보는 건너뛴다
 			table.insert(plan.solids, StationLayout.rect(x - half - 1, x + half + 1, southFace - 1.2, southFace))
@@ -973,7 +1090,7 @@ local function buildPlatformProps(propsFolder: Instance, room: any)
 		local face = s > 0 and Enum.NormalId.Left or Enum.NormalId.Right
 		for z0 = 38, platD - 14, 4 do
 			if wallFree("Z", s * 100, z0, z0 + 10) and spotFree(inner - s * 1.2, inner, z0, z0 + 10) then
-				lightBox(signs, "EndWallAd", inner - s * 0.8, inner - s * 0.3, 5, 11, z0, z0 + 10, face, adText(), Color3.fromRGB(186, 190, 180), false)
+				lightBox(signs, "EndWallAd", inner - s * 0.8, inner - s * 0.3, 5, 11, z0, z0 + 10, face, adText(), FADED_PAPER, false)
 				break
 			end
 		end
@@ -988,10 +1105,10 @@ local function buildPlatformProps(propsFolder: Instance, room: any)
 		box(signs, "PortalHeader", s * 97.7, s * 98.5, 14, 15.6, -12.5, 33.5, COL.hazard, MAT_SMOOTH, false, 0)
 		box(signs, "PortalJamb_S", s * 97.7, s * 98.5, 0, 14, 33.5, 35.3, COL.darkMetal, Enum.Material.Metal, true, 0)
 		box(signs, "PortalJamb_N", s * 97.7, s * 98.5, 0, 14, -12.5, -11.6, COL.darkMetal, Enum.Material.Metal, true, 0)
-		makeSign(signs, "PortalDanger", s * 97.8, s * 98.2, 16, 18, 4, 17, { face }, Color3.fromRGB(150, 28, 24), COL.signText, "위험 · 선로 진입 금지  DANGER", 0.6)
+		makeSign(signs, "PortalDanger", s * 97.3, s * 97.7, 15.7, 17.6, -0.5, 11.5, { face }, Color3.fromRGB(150, 28, 24), COL.signText, "위험 · 선로 진입 금지  DANGER", 0.6)
 	end
 
-	scatterGrime(decals, 34, -96, 96, 12, platD - 4)
+	scatterGrime(decals, 34, -96, 96, 12, platD - 4, true)
 end
 
 -- ── 터널 (고정, s = 1 동쪽, -1 서쪽) ───────────────────────────────────
@@ -1458,7 +1575,7 @@ end
 local function addGlassPatch(folder: Instance, name: string, x: number, z: number, yaw: number)
 	local size = StationLayout.GLASS_SIZE
 	local center = CFrame.new(x, 0, z) * CFrame.Angles(0, math.rad(yaw), 0)
-	local patch = makePart(folder, name, Vector3.new(size, 0.1, size), toWorldCFrame(center * CFrame.new(0, 0.05, 0)), Color3.fromRGB(170, 200, 210), Enum.Material.Glass, false, 0.85)
+	local patch = makePart(folder, name, Vector3.new(size, 0.1, size), toWorldCFrame(center * CFrame.new(0, 0.05, 0)), Color3.fromRGB(170, 200, 210), Enum.Material.Glass, false, 1) -- 판정용: 조각만 보인다
 	patch.CanQuery = false
 	patch.CanTouch = false
 	patch.CastShadow = false
@@ -1665,6 +1782,7 @@ local function buildStation(stationNumber: number, isFirst: boolean)
 	local startedAt = os.clock()
 	plan = StationLayout.plan(seed, stationNumber)
 	drng = StationLayout.newRng(seed, 7919)
+	StationDetail.begin(StationLayout.newRng(seed, 104729))
 	partCount = 0
 	yieldDuringBuild = true
 

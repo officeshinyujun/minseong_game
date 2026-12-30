@@ -52,6 +52,9 @@ local function applySoundForState()
 
 	local rawState = TRAIN_MODEL:GetAttribute("TrainState")
 	local stateName = (typeof(rawState) == "string" and rawState ~= "") and rawState or "Boarding"
+	if TRAIN_MODEL:GetAttribute("MotionStart") then
+		stateName = "InTunnel" -- 달리는 동안은 주행음
+	end
 	local targetVolume = getTargetVolume(stateName)
 	local fadeDuration = (stateName == "InTunnel") and FADE_IN_TIME or FADE_OUT_TIME
 
@@ -88,6 +91,7 @@ applySoundForState()
 
 -- TrainState Attribute 변경 감지
 TRAIN_MODEL:GetAttributeChangedSignal("TrainState"):Connect(applySoundForState)
+TRAIN_MODEL:GetAttributeChangedSignal("MotionStart"):Connect(applySoundForState)
 
 -- Sound [Sound]가 늦게 생성되거나 재배치되는 경우 대비
 TRAIN_MODEL.DescendantAdded:Connect(function(desc: Instance)

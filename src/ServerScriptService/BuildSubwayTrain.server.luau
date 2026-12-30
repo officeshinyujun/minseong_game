@@ -11,6 +11,7 @@ trainModel.Name = "SubwayTrain"
 trainModel:SetAttribute("Fuel", 30)
 trainModel:SetAttribute("StationCount", 0)
 trainModel:SetAttribute("TrainState", "Boarding")
+trainModel.ModelStreamingMode = Enum.ModelStreamingMode.Persistent -- TrainMotion 이 모든 파트를 함께 옮긴다
 trainModel.Parent = Workspace
 
 -- 확대된 규격 설정 (13 studs 폭 x 9.5 studs 높이 x 52 studs 길이)
@@ -116,6 +117,81 @@ prompt.MaxActivationDistance = 9
 prompt.RequiresLineOfSight = false
 prompt.Parent = fuelPort
 
+-- 출발 레버: 앞쪽 벽 가운데 바닥에 선 레버 (처리와 젖히는 움직임: TrainStateMachine)
+local leverZ = LENGTH * 0.5 - 2.4
+local LEVER_LENGTH = 2.6
+local departPanel = createPart( -- 레버 받침대
+	trainModel,
+	"DepartPanel",
+	Vector3.new(2.0, 1.2, 1.8),
+	CFrame.new(0, floorY + 1.0, leverZ),
+	Color3.fromRGB(54, 58, 64),
+	Enum.Material.Metal
+)
+for _, side in { -0.45, 0.45 } do
+	createPart( -- 레버가 지나가는 노란 가이드
+		trainModel,
+		"DepartGate",
+		Vector3.new(0.16, 0.9, 1.7),
+		CFrame.new(side, floorY + 2.05, leverZ),
+		Color3.fromRGB(226, 176, 36),
+		Enum.Material.Metal,
+		0,
+		false
+	)
+end
+-- 쉬는 자세: 벽 쪽으로 28도 기울어 있다 (당기면 반대쪽)
+local leverPivot = departPanel.CFrame * CFrame.new(0, departPanel.Size.Y / 2, 0) * CFrame.Angles(math.rad(28), 0, 0)
+local departLever = createPart(
+	trainModel,
+	"DepartLever",
+	Vector3.new(LEVER_LENGTH, 0.3, 0.3),
+	leverPivot * CFrame.new(0, LEVER_LENGTH / 2, 0) * CFrame.Angles(0, 0, math.rad(90)),
+	Color3.fromRGB(176, 180, 186),
+	Enum.Material.Metal,
+	0,
+	false
+)
+departLever.Shape = Enum.PartType.Cylinder
+local departKnob = createPart(
+	trainModel,
+	"DepartKnob",
+	Vector3.new(0.7, 0.7, 0.7),
+	leverPivot * CFrame.new(0, LEVER_LENGTH, 0),
+	Color3.fromRGB(215, 48, 40),
+	Enum.Material.SmoothPlastic,
+	0,
+	false
+)
+departKnob.Shape = Enum.PartType.Ball
+local leverSign = Instance.new("SurfaceGui")
+leverSign.Face = Enum.NormalId.Front -- 객실 쪽
+leverSign.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+leverSign.PixelsPerStud = 50
+leverSign.Parent = departPanel
+local leverLabel = Instance.new("TextLabel")
+leverLabel.Size = UDim2.fromScale(1, 1)
+leverLabel.BackgroundTransparency = 1
+leverLabel.Font = Enum.Font.GothamBold
+leverLabel.TextColor3 = Color3.fromRGB(226, 176, 36)
+leverLabel.TextSize = 24
+leverLabel.Text = "출발 레버"
+leverLabel.Parent = leverSign
+
+local promptPoint = Instance.new("Attachment")
+promptPoint.Name = "PromptPoint"
+promptPoint.Position = Vector3.new(0, 2.2, 0) -- 손잡이 높이
+promptPoint.Parent = departPanel
+local departPrompt = Instance.new("ProximityPrompt")
+departPrompt.Name = "DepartPrompt"
+departPrompt.ActionText = "레버 당기기"
+departPrompt.ObjectText = "출발 레버"
+departPrompt.HoldDuration = 1.5
+departPrompt.MaxActivationDistance = 8
+departPrompt.RequiresLineOfSight = false
+departPrompt.Enabled = false -- 정차 중에만 켠다
+departPrompt.Parent = promptPoint
+
 createPart(
 	trainModel,
 	"WarningLamp",
@@ -143,7 +219,8 @@ for _, side in ipairs({ -1, 1 }) do
 		exterior,
 		"Headlight",
 		Vector3.new(0.7, 0.7, 0.3),
-		CFrame.new(side * 3.2, floorY + 2.0, LENGTH * 0.5 + 0.05),
+		-- 반 바퀴 돌려 바깥을 비춘다 (안 돌리면 SpotLight 가 벽을 뚫고 객실 전체를 밝힌다)
+		CFrame.new(side * 3.2, floorY + 2.0, LENGTH * 0.5 + 0.05) * CFrame.Angles(0, math.pi, 0),
 		Color3.fromRGB(255, 245, 200),
 		Enum.Material.Neon
 	)
@@ -237,9 +314,9 @@ for i, zPos in ipairs({ -16, 0, 16 }) do
 	)
 	local pointLight = Instance.new("PointLight")
 	pointLight.Color = Color3.fromRGB(220, 235, 245)
-	pointLight.Brightness = 1.8
-	pointLight.Range = 22
-	pointLight.Shadows = false
+	pointLight.Brightness = 0.7 -- 이후 값·색은 TrainLightingServer 가 상태에 따라 정한다
+	pointLight.Range = 15
+	pointLight.Shadows = false -- 등이 지붕 파트 안에 있어 켜면 객실이 새까매진다
 	pointLight.Parent = fixture
 end
 

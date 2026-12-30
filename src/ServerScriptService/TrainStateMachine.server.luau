@@ -27,8 +27,13 @@ local MIN_BOARDING_TIME = 240 -- 역 진행 시에도 최소 4분 유지
 local DOOR_OPEN_OFFSET = 3.2
 local DOOR_TWEEN_TIME = 1.05
 local DOOR_TWEEN_INFO = TweenInfo.new(DOOR_TWEEN_TIME, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
-local INITIAL_APPROACH_TIME = 6.0 -- 시작 지점 -> 1역 진입 시간
-local TUNNEL_TRAVEL_TIME = 8.0
+local INITIAL_APPROACH_TIME = 6.0 -- 1역 진입 시간
+-- 모든 역은 같은 자리에 다시 지어지므로(StationMapGenerator) 열차는 서버에서 움직이지 않는다.
+-- 달리는 모습은 클라이언트(TrainMotion)가 그린다: 출발 -> 터널(이때 맵 교체) -> 진입.
+local TRAVEL_DISTANCE = 140 -- 정차 위치에서 터널 안까지
+local DEPART_TIME = 4.0
+local TUNNEL_TRAVEL_TIME = 3.0
+local ARRIVE_TIME = 4.5
 local STATION_SPACING = 320
 local MIN_MONSTER_STATION = 2 -- 2번째 역부터 괴물 스폰
 
@@ -489,55 +494,56 @@ local function releasePassengerAnchors(offsets: { [Player]: CFrame })
 	end
 end
 
-local function moveTrainToStation(stationModel: Model?, travelDuration: number?, forceCapturePassengers: boolean?)
-	local primary = ensureTrainPrimary()
-	if not primary or not primary.Parent then
-		return
-	end
-
-	local duration = math.max(0.5, travelDuration or TUNNEL_TRAVEL_TIME)
-
-	isTrainMoving = true
-	local passengerOffsets = capturePassengerOffsets(forceCapturePassengers == true)
-	local startCF = primary.CFrame
-	local offsetVec = getMoveUnitVector() * STATION_SPACING
-	local goalCF = if MOVE_SPACE == "local"
-		then startCF * CFrame.new(offsetVec)
-		else CFrame.fromMatrix(startCF.Position + offsetVec, startCF.XVector, startCF.YVector, startCF.ZVector)
-
-	local ok, err = pcall(function()
-		syncPassengersToTrain(passengerOffsets, true)
-
-		local elapsed = 0
-		while elapsed < duration do
-			local dt = task.wait(0.03)
-			elapsed += math.min(dt, 0.25)
-			local alpha = math.clamp(elapsed / duration, 0, 1)
-			local eased = TweenService:GetValue(alpha, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
-			local nextCF = startCF:Lerp(goalCF, eased)
-
-			TRAIN_MODEL:PivotTo(nextCF)
-			syncPassengersToTrain(passengerOffsets, true)
+-- 탑승자를 고정하고 "Riding" 표시를 한다 (TrainMotion 이 열차와 함께 옮길 대상)
+local function holdRiders(includeAll: boolean): { [Player]: CFrame }
+	local offsets = capturePassengerOffsets(includeAll)
+	syncPassengersToTrain(offsets, true)
+	for player in offsets do
+		if player.Character then
+			player.Character:SetAttribute("Riding", true)
 		end
+	end
+	return offsets
+end
 
-		TRAIN_MODEL:PivotTo(goalCF)
-		syncPassengersToTrain(passengerOffsets, true)
-		task.wait(0.05)
-	end)
+local function releaseRiders(offsets: { [Player]: CFrame })
+	for player in offsets do
+		if player.Character then
+			player.Character:SetAttribute("Riding", nil)
+		end
+	end
+	releasePassengerAnchors(offsets)
+end
 
-	releasePassengerAnchors(passengerOffsets)
+-- 정차 위치를 기준으로 진행 방향 from -> to 스터드. MotionStart 를 마지막에 써야 클라이언트가 나머지를 읽을 수 있다.
+local function startMotion(from: number, to: number, duration: number, easeOut: boolean)
+	TRAIN_MODEL:SetAttribute("MotionAxis", getMoveUnitVector())
+	TRAIN_MODEL:SetAttribute("MotionFrom", from)
+	TRAIN_MODEL:SetAttribute("MotionTo", to)
+	TRAIN_MODEL:SetAttribute("MotionDuration", duration)
+	TRAIN_MODEL:SetAttribute("MotionEaseOut", easeOut)
+	TRAIN_MODEL:SetAttribute("MotionStart", Workspace:GetServerTimeNow())
+end
+
+local function stopMotion()
+	TRAIN_MODEL:SetAttribute("MotionStart", nil)
+	TRAIN_MODEL:SetAttribute("CruiseOffset", nil)
+end
+
+-- 게임 시작: 열차를 1역 정차 위치에 바로 놓고, 달려 들어오는 모습만 보여 준다
+local function arriveAtFirstStation()
+	isTrainMoving = true
+	local offsets = capturePassengerOffsets(true)
+	syncPassengersToTrain(offsets, true)
+	TRAIN_MODEL:PivotTo(getStationTargetCFrame(1))
+	syncPassengersToTrain(offsets, true)
+	offsets = holdRiders(true)
+	startMotion(-TRAVEL_DISTANCE, 0, INITIAL_APPROACH_TIME, true)
+	broadcastStatus(TrainState.Arriving, "출발했습니다. 1역으로 이동 중...", INITIAL_APPROACH_TIME)
+	task.wait(INITIAL_APPROACH_TIME)
+	stopMotion()
+	releaseRiders(offsets)
 	isTrainMoving = false
-
-	if not ok then
-		warn(("[TrainStateMachine] moveTrainToStation 오류 복구: %s"):format(tostring(err)))
-		pcall(function()
-			TRAIN_MODEL:PivotTo(goalCF)
-		end)
-	end
-
-	if stationModel and stationModel.Parent then
-		stationModel:SetAttribute("TrainArrived", true)
-	end
 end
 
 local function cleanupPreviousStation(keepModel: Model?)
@@ -563,6 +569,72 @@ local function getOutsideAlivePlayers(): { Player }
 		end
 	end
 	return outside
+end
+
+-- 출발 조작기: 살아 있는 사람이 모두 탑승하고 연료가 충분하면 정차 시간을 건너뛴다
+local departRequested = false
+local departPrompt = TRAIN_MODEL:FindFirstChild("DepartPrompt", true) :: ProximityPrompt?
+
+local function setDepartEnabled(enabled: boolean)
+	if departPrompt then
+		departPrompt.Enabled = enabled
+	end
+end
+
+-- 레버 젖히기 (BuildSubwayTrain 의 DepartPanel/DepartLever/DepartKnob). 당기면 객실 쪽으로 넘어간다
+local LEVER_TILT = math.rad(28)
+local leverBase = TRAIN_MODEL:FindFirstChild("DepartPanel") :: BasePart?
+local leverRod = TRAIN_MODEL:FindFirstChild("DepartLever") :: BasePart?
+local leverKnob = TRAIN_MODEL:FindFirstChild("DepartKnob") :: BasePart?
+local leverAngle = LEVER_TILT
+
+local function setLever(pulled: boolean)
+	local from, target = leverAngle, if pulled then -LEVER_TILT else LEVER_TILT
+	leverAngle = target
+	if from == target or not (leverBase and leverRod and leverKnob) then
+		return
+	end
+	task.spawn(function()
+		for step = 1, 8 do
+			local angle = from + (target - from) * step / 8
+			local pivot = leverBase.CFrame * CFrame.new(0, leverBase.Size.Y / 2, 0) * CFrame.Angles(angle, 0, 0)
+			local length = leverRod.Size.X
+			leverRod.CFrame = pivot * CFrame.new(0, length / 2, 0) * CFrame.Angles(0, 0, math.rad(90))
+			leverKnob.CFrame = pivot * CFrame.new(0, length, 0)
+			task.wait(0.03)
+		end
+	end)
+end
+
+if departPrompt then
+	departPrompt.Triggered:Connect(function(player: Player)
+		if not departPrompt.Enabled or departRequested then
+			return
+		end
+		local character = player.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local rootPart = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if not (humanoid and humanoid.Health > 0 and rootPart and isPositionInsideTrain(rootPart.Position)) then
+			return
+		end
+
+		local message: string? = nil
+		local outside = getOutsideAlivePlayers()
+		if getTrainFuel() < FUEL_REQUIRED_TO_DEPART then
+			message = ("연료 부족(%d/%d)"):format(math.floor(getTrainFuel() + 0.5), FUEL_REQUIRED_TO_DEPART)
+		elseif #outside > 0 then
+			message = ("출발 불가 - 아직 %d명이 열차 밖에 있습니다"):format(#outside)
+		end
+		if message then
+			TRAIN_STATUS_EVENT:FireClient(player, TrainState.Boarding, message, stationCount, 3)
+			return
+		end
+		departRequested = true
+		setDepartEnabled(false)
+		setLever(true)
+	end)
+else
+	warn("[TrainStateMachine] DepartPrompt 가 없어 출발 조작기를 쓸 수 없습니다.")
 end
 
 local function waitUntilFuelReady()
@@ -631,11 +703,7 @@ task.spawn(function()
 	task.wait(0.15)
 
 	playAnnouncement(nil)
-	broadcastStatus(TrainState.InTunnel, "출발했습니다. 1역으로 이동 중...", INITIAL_APPROACH_TIME)
-	moveTrainToStation(currentStationModel, INITIAL_APPROACH_TIME, true)
-
-	broadcastStatus(TrainState.Arriving, "1역에 진입했습니다.", 2)
-	task.wait(2)
+	arriveAtFirstStation()
 
 	while true do
 		local ok, err = pcall(function()
@@ -644,9 +712,17 @@ task.spawn(function()
 			animateDoors(true)
 
 			local boardingLeft = getBoardingDuration(stationCount)
-			while boardingLeft > 0 do
+			departRequested = false
+			setLever(false)
+			setDepartEnabled(true)
+			while boardingLeft > 0 and not departRequested do
 				broadcastStatus(TrainState.Boarding, ("%d역 - 빨간 연료통을 찾아 열차에 넣으세요"):format(stationCount), boardingLeft)
-				task.wait(1)
+				for _ = 1, 10 do
+					if departRequested then
+						break
+					end
+					task.wait(0.1)
+				end
 				boardingLeft -= 1
 			end
 
@@ -656,30 +732,50 @@ task.spawn(function()
 			local updatedFuel = math.max(0, getTrainFuel() - FUEL_COST_PER_DEPART)
 			TRAIN_MODEL:SetAttribute("Fuel", updatedFuel)
 
+			setDepartEnabled(false)
 			broadcastStatus(TrainState.ClosingDoors, "문이 닫힙니다. 곧 출발합니다.", 2)
 			animateDoors(false)
 			playAnnouncement(nil)
 			task.wait(1.5)
 
+			isTrainMoving = true
+			local riders = holdRiders(false)
+			startMotion(0, TRAVEL_DISTANCE, DEPART_TIME, false)
+			broadcastStatus(TrainState.ClosingDoors, ("출발합니다. 다음 역: %d역"):format(stationCount + 1), DEPART_TIME)
+			task.wait(DEPART_TIME)
+
 			stationCount += 1
+			TRAIN_MODEL:SetAttribute("CruiseOffset", getMoveUnitVector() * TRAVEL_DISTANCE)
 			broadcastStatus(TrainState.InTunnel, ("터널 이동 중... 다음 역: %d역"):format(stationCount), TUNNEL_TRAVEL_TIME)
 
 			local nextStation = spawnNextStation(stationCount)
 			if nextStation then
-				moveTrainToStation(nextStation, TUNNEL_TRAVEL_TIME, false)
 				cleanupPreviousStation(nextStation)
 				currentStationModel = nextStation
-			else
-				moveTrainToStation(nil, TUNNEL_TRAVEL_TIME, false)
 			end
+			task.wait(TUNNEL_TRAVEL_TIME)
 
-			broadcastStatus(TrainState.Arriving, ("%d역에 진입했습니다."):format(stationCount), 2)
-			task.wait(2)
+			TRAIN_MODEL:SetAttribute("CruiseOffset", nil)
+			startMotion(-TRAVEL_DISTANCE, 0, ARRIVE_TIME, true)
+			broadcastStatus(TrainState.Arriving, ("%d역에 진입했습니다."):format(stationCount), ARRIVE_TIME)
+			task.wait(ARRIVE_TIME)
+			stopMotion()
+			releaseRiders(riders)
+			isTrainMoving = false
 		end)
 
 		if not ok then
 			warn(("[TrainStateMachine] 메인 루프 오류 보호: %s"):format(tostring(err)))
 			isTrainMoving = false
+			stopMotion()
+			for _, player in Players:GetPlayers() do
+				local character = player.Character
+				local rootPart = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if character and rootPart and character:GetAttribute("Riding") then
+					character:SetAttribute("Riding", nil)
+					rootPart.Anchored = false
+				end
+			end
 			cancelActiveDoorTweens()
 			task.wait(2)
 		end

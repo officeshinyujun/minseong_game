@@ -58,19 +58,19 @@ local lastToastAt: { [string]: number } = {}
 
 type View = {
 	card: Frame,
-	cardStroke: UIStroke,
-	tag: Frame,
+	cardPanel: Frame,
+	stamp: Frame,
+	stampText: TextLabel,
 	message: TextLabel,
 	time: TextLabel,
 	fuelTitle: TextLabel,
 	fuelValue: TextLabel,
 	fuelFill: Frame,
 	toastList: Frame,
-	noiseStroke: UIStroke,
+	noisePanel: Frame,
 	noiseState: TextLabel,
 	segments: { Frame },
 	battery: Frame,
-	batteryStroke: UIStroke,
 	batteryTitle: TextLabel,
 	batteryValue: TextLabel,
 	batteryFill: Frame,
@@ -84,30 +84,15 @@ end
 ------------------------------------------------------------------
 -- 알림
 ------------------------------------------------------------------
-local TOAST_STYLES = {
-	warning = { dot = C.warning, line = C.warning },
-	danger = { dot = C.danger, line = C.dangerLine },
-	success = { dot = C.success, line = C.success },
+local TOAST_COLORS = {
+	warning = C.warning,
+	danger = C.danger,
+	success = C.success,
 }
 
 local function drawToast(toast: Toast, order: number)
-	local style = TOAST_STYLES[toast.kind]
-	local frame = Instance.new("Frame")
-	frame.AutomaticSize = Enum.AutomaticSize.X
-	frame.Size = UDim2.fromOffset(0, pick(36, 28))
-	frame.BackgroundColor3 = C.surface1
-	frame.BorderSizePixel = 0
+	local frame = Kit.toast(view.toastList, if compact then toast.short else toast.text, TOAST_COLORS[toast.kind], compact)
 	frame.LayoutOrder = order
-	Kit.corner(frame, 8)
-	Kit.stroke(frame, style.line)
-	Kit.padding(frame, pick(16, 10), 0)
-	Kit.row(frame, pick(8, 4))
-	Kit.frame(frame, 0, 0, 8, 8, { color = style.dot, radius = 9999 })
-	local label = Kit.label(frame, 0, 0, 0, pick(36, 28), if compact then toast.short else toast.text, pick(14, 12))
-	label.RichText = false -- 플레이어 이름이 들어갈 수 있다
-	label.AutomaticSize = Enum.AutomaticSize.X
-	label.LayoutOrder = 1
-	frame.Parent = view.toastList
 	toast.frame = frame
 end
 
@@ -145,62 +130,60 @@ end
 ------------------------------------------------------------------
 -- 화면
 ------------------------------------------------------------------
-local function meterCard(parent: Instance, x: number, title: string): (Frame, UIStroke, TextLabel, TextLabel, number, number)
+local function meterCard(parent: Instance, x: number, title: string): (Frame, TextLabel, TextLabel, number, number)
 	local w, h = pick(172, 129), pick(52, 36)
-	local px = pick(10, 8)
-	local top = pick(11, 5)
-	local card = Kit.frame(parent, x, 0, w, h, { color = C.surface1, radius = 8 })
-	local stroke = Kit.stroke(card, C.border)
-	local name = Kit.label(card, px, top, w - px * 2, 16, title, 12, { color = C.secondary, font = F.regular })
-	local value = Kit.label(card, px, top, w - px * 2, 16, "", 12, { font = F.regular, align = RIGHT })
-	return card, stroke, name, value, px, top + 16 + pick(8, 4)
+	local px = pick(12, 8)
+	local top = pick(9, 3)
+	local card = Kit.panel(parent, x, 0, w, h)
+	local name = Kit.label(card, px, top, w - px * 2, 16, title, 12, { color = C.secondary, font = F.smallBold })
+	local value = Kit.label(card, px, top, w - px * 2, 16, "", 12, { font = F.smallHeavy, align = RIGHT })
+	return card, name, value, px, top + 16 + pick(8, 4)
 end
 
 local function build(): View
 	gui:ClearAllChildren()
 
 	-- 상단 상태 카드
-	local cardW, cardH = pick(480, 360), pick(76, 56)
+	local cardW, cardH = pick(480, 384), pick(76, 56)
 	local top = pick(12, 8)
 	local cardHolder, cardScale = Kit.holder(gui, Vector2.new(0.5, 0), cardW, cardH)
 	cardScale.Scale = scale
 	cardHolder.Position = UDim2.new(0.5, 0, 0, top * scale)
-	local card = Kit.frame(cardHolder, 0, 0, cardW, cardH, { color = C.surface1, radius = 12 })
-	local cardStroke = Kit.stroke(card, C.border)
+	local card = Kit.panel(cardHolder, 0, 0, cardW, cardH, { fade = true, transparency = 0.06 })
 
-	local px, py = pick(12, 8), pick(12, 6)
+	local px, py = pick(34, 16), pick(12, 6)
 	local inner = cardW - px * 2
 	local rowH = pick(28, 24)
+	local mark = pick(30, 28)
 
 	local first = Kit.frame(card, px, py, inner, rowH)
-	Kit.row(first, 8)
-	local tag = Kit.tag(first, 0, 0, "1역", "success")
-	local messageLabel = Kit.label(first, 0, 0, 0, rowH, "", pick(14, 12))
+	Kit.row(first, pick(9, 6)) -- 휴대폰은 목표 문구 자리를 더 남긴다
+	local stamp, stampText = Kit.stamp(first, 0, 0, mark, mark, "1역", 13, not compact)
+	-- 휴대폰의 작은 명조는 잘 안 읽혀 고딕을 쓴다
+	local messageLabel = Kit.label(first, 0, 0, 0, rowH, "", pick(14, 13), { font = pick(F.body, F.smallBold) })
 	messageLabel.LayoutOrder = 2
 	messageLabel.RichText = false
 	messageLabel.TextTruncate = Enum.TextTruncate.AtEnd
 	Kit.fill(messageLabel)
-	local time = Kit.label(first, 0, 0, 0, rowH, "", pick(18, 16), { font = F.semibold, align = RIGHT })
+	local time = Kit.label(first, 0, 0, 0, rowH, "", pick(22, 18), { font = F.title, align = RIGHT })
 	time.AutomaticSize = Enum.AutomaticSize.X
 	time.LayoutOrder = 3
 
 	local second = Kit.frame(card, px, py + rowH + pick(8, 4), inner, 16)
-	Kit.row(second, 8)
-	local fuelTitle = Kit.label(second, 0, 0, 0, 16, "열차 연료", 12, { font = F.regular })
-	fuelTitle.AutomaticSize = Enum.AutomaticSize.X
+	Kit.row(second, 6)
+	local fuelTitle = Kit.label(second, 0, 0, 64, 16, "열차 연료", 12, { color = C.secondary })
 	fuelTitle.LayoutOrder = 1
 	local track = Kit.frame(second, 0, 0, 0, 16)
 	track.LayoutOrder = 2
 	Kit.fill(track)
-	local back, fuelFill = Kit.bar(track, 0, 5, 0, C.warning)
+	local back, fuelFill = Kit.bar(track, 0, 5, 0, C.warning, 6, 10)
 	back.Size = UDim2.new(1, 0, 0, 6)
 	-- 출발 기준(20%) 눈금
 	local tick = Kit.frame(back, 0, 0, 2, 12, { color = C.text })
 	tick.AnchorPoint = Vector2.new(0.5, 0.5)
 	tick.Position = UDim2.fromScale(DEPART_FUEL / 100, 0.5)
-	tick.ZIndex = 2
-	local fuelValue = Kit.label(second, 0, 0, 0, 16, "", 12, { font = F.regular, align = RIGHT })
-	fuelValue.AutomaticSize = Enum.AutomaticSize.X
+	tick.ZIndex = 3
+	local fuelValue = Kit.label(second, 0, 0, 38, 16, "", 12, { font = F.smallHeavy, align = RIGHT })
 	fuelValue.LayoutOrder = 3
 
 	-- 알림: 상태 카드 아래
@@ -220,35 +203,37 @@ local function build(): View
 	statusScale.Scale = scale
 	statusHolder.Position = UDim2.new(0.5, 0, 1, -pick(88, 62) * scale)
 
-	local noiseCard, noiseStroke, _, noiseState, mx, barY = meterCard(statusHolder, 0, "소음")
+	-- 소음: 비뚤어진 획 10개
+	local noiseCard, _, noiseState, mx, barY = meterCard(statusHolder, 0, "소음")
 	local segments = {}
 	local segmentW = (meterW - mx * 2 - 2 * (NOISE_SEGMENTS - 1)) / NOISE_SEGMENTS
 	for i = 1, NOISE_SEGMENTS do
-		segments[i] = Kit.frame(noiseCard, mx + (i - 1) * (segmentW + 2), barY, segmentW, 6, {
-			color = C.pressed,
-			radius = 2,
+		local h = pick(12, 9) - (i % 3)
+		segments[i] = Kit.frame(noiseCard, mx + (i - 1) * (segmentW + 2) + 1, barY + 7 - h, segmentW - 2, h, {
+			color = C.line,
 		})
+		segments[i].Rotation = (i % 3 - 1) * 5
 	end
 
-	local battery, batteryStroke, batteryTitle, batteryValue = meterCard(statusHolder, meterW + gap, "손전등")
+	local battery, batteryTitle, batteryValue = meterCard(statusHolder, meterW + gap, "손전등")
 	battery.Visible = false
-	local _, batteryFill = Kit.bar(battery, mx, barY, meterW - mx * 2, C.primary)
+	local _, batteryFill = Kit.bar(battery, mx, barY, meterW - mx * 2, C.text, pick(4, 4))
 
 	return {
 		card = cardHolder,
-		cardStroke = cardStroke,
-		tag = tag,
+		cardPanel = card,
+		stamp = stamp,
+		stampText = stampText,
 		message = messageLabel,
 		time = time,
 		fuelTitle = fuelTitle,
 		fuelValue = fuelValue,
 		fuelFill = fuelFill,
 		toastList = toastHolder,
-		noiseStroke = noiseStroke,
+		noisePanel = noiseCard,
 		noiseState = noiseState,
 		segments = segments,
 		battery = battery,
-		batteryStroke = batteryStroke,
 		batteryTitle = batteryTitle,
 		batteryValue = batteryValue,
 		batteryFill = batteryFill,
@@ -273,6 +258,9 @@ local function onTrainStatus(state: any, text: any, count: any, seconds: any)
 		showToast(text, "warning", (string.gsub(text, "^경고! ", "")))
 		message, compactMessage = "정차 중 · 곧 문이 닫힙니다", "정차 중 · 곧 문이 닫힙니다"
 		remaining = left
+	elseif string.find(text, "^출발 불가") then
+		showToast(text, "warning")
+		return
 	elseif string.find(text, "^연료") then
 		showToast(text, if string.find(text, "주입 완료", 1, true) then "success" else "warning")
 		return
@@ -330,12 +318,17 @@ local function updateBattery()
 	local low = not infinite and pct <= LOW_BATTERY_PCT
 
 	view.batteryFill.Size = UDim2.fromScale(if infinite then 1 else pct / 100, 1)
-	view.batteryFill.BackgroundColor3 = if low then C.danger else C.primary
-	view.batteryStroke.Color = if low then C.dangerLine else C.border
-	view.batteryValue.Text = if infinite then "∞" else `{math.ceil(pct - 0.0001)}%`
+	view.batteryFill.BackgroundColor3 = if low then C.danger else C.text
+	Kit.setTone(view.battery, if low then C.danger else nil)
+	view.batteryValue.Text = if infinite then "∞" else `{math.max(0, math.ceil(pct - 0.0001))}%`
 	view.batteryValue.TextColor3 = if low then C.danger else C.text
 	view.batteryTitle.TextColor3 = if low then C.danger else C.secondary
-	view.batteryTitle.Text = if infinite then "손전등 · 무한" elseif maxB ~= 100 then `손전등 · 용량 {maxB}` else "손전등"
+	-- 휴대폰 카드는 좁아서 "용량" 을 뺀다
+	view.batteryTitle.Text = if infinite
+		then "손전등 · 무한"
+		elseif maxB == 100 then "손전등"
+		elseif compact then `손전등 {maxB}`
+		else `손전등 · 용량 {maxB}`
 end
 
 ------------------------------------------------------------------
@@ -361,7 +354,7 @@ local function updateFuel()
 	view.fuelValue.Text = `{math.floor(fuel + 0.5)}%`
 	view.fuelValue.TextColor3 = if low then C.danger else C.text
 	view.fuelTitle.TextColor3 = if low then C.danger else C.secondary
-	view.cardStroke.Color = if low then C.dangerLine else C.border
+	Kit.setTone(view.cardPanel, if low then C.danger else nil)
 
 	-- 출발 기준 아래로 떨어질 때 한 번 경고
 	if low and not lowFuelWarned then
@@ -373,8 +366,10 @@ local function updateFuel()
 end
 
 local function updateStatus()
-	view.tag.Visible = station > 0
-	Kit.setTag(view.tag, `{station}역`, "success")
+	view.stamp.Visible = station > 0
+	view.stampText.Text = `{station}역`
+	-- 두 자리 역 번호부터는 도장을 옆으로 늘린다
+	view.stamp.Size = UDim2.fromOffset(pick(30, 28) + (#tostring(station) - 1) * 8, pick(30, 28))
 	view.message.Text = if compact then compactMessage else message
 
 	if remaining == nil then
@@ -400,9 +395,10 @@ local function updateNoise()
 	local lit = math.clamp(math.ceil(ratio * NOISE_SEGMENTS), 1, NOISE_SEGMENTS)
 	view.noiseState.Text = text
 	view.noiseState.TextColor3 = color
-	view.noiseStroke.Color = if loud then C.warning else C.border
+	Kit.setTone(view.noisePanel, if loud then C.warning else nil)
 	for i, segment in view.segments do
-		segment.BackgroundColor3 = if i <= lit then color else C.pressed
+		segment.BackgroundColor3 = if i <= lit then color else C.line
+		segment.BackgroundTransparency = if i <= lit then 0 else 0.78
 	end
 end
 
