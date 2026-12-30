@@ -50,20 +50,19 @@ for i = 1, SLOT_COUNT do
 	button.AutoButtonColor = false
 	button.Parent = container
 
-	Kit.corner(button, 8)
-	local stroke = Kit.stroke(button, C.border)
+	local stroke = Kit.stroke(button, C.line)
 
-	local keyLabel = Kit.label(button, 0, 0, 16, 16, tostring(i), 12, { font = F.regular, color = C.tertiary })
+	local keyLabel = Kit.label(button, 0, 0, 16, 16, tostring(i), 12, { font = F.bold, color = C.secondary })
 	keyLabel.Name = "KeyHint"
 
-	local nameLabel = Kit.label(button, 0, 0, 0, 0, "", 12, { font = F.regular, align = Enum.TextXAlignment.Center })
+	local nameLabel = Kit.label(button, 0, 0, 0, 0, "", 12, { font = F.smallBold, align = Enum.TextXAlignment.Center })
 	nameLabel.Name = "ItemName"
 	nameLabel.RichText = false
 	nameLabel.TextWrapped = true
 	nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
 
 	local countLabel = Kit.label(button, 0, 0, 0, 16, "", 12, {
-		font = F.regular,
+		font = F.smallBold,
 		color = C.secondary,
 		align = Enum.TextXAlignment.Right,
 	})
@@ -83,24 +82,8 @@ end
 
 -- 인벤토리가 가득 차서 줍기가 거부되면(서버가 InventoryFullPing을 올림) 잠깐 안내를 띄운다
 local toastHolder, toastScale = Kit.holder(screenGui, Vector2.new(0.5, 1), 400, 36)
-local fullToast = Instance.new("Frame")
-fullToast.Name = "InventoryFullToast"
-fullToast.AnchorPoint = Vector2.new(0.5, 1)
-fullToast.Position = UDim2.fromScale(0.5, 1)
-fullToast.AutomaticSize = Enum.AutomaticSize.X
-fullToast.BackgroundColor3 = C.surface1
-fullToast.BorderSizePixel = 0
-fullToast.Visible = false
-fullToast.Parent = toastHolder
-Kit.corner(fullToast, 8)
-Kit.stroke(fullToast, C.warning)
-local toastPadding = Instance.new("UIPadding")
-toastPadding.Parent = fullToast
-local toastLayout = Kit.row(fullToast, 8)
-Kit.frame(fullToast, 0, 0, 8, 8, { color = C.warning, radius = 9999 })
-local toastText = Kit.label(fullToast, 0, 0, 0, 36, "인벤토리가 가득 찼습니다", 14)
-toastText.AutomaticSize = Enum.AutomaticSize.X
-toastText.LayoutOrder = 1
+local fullToast: Frame? = nil -- 화면 크기에 맞춰 applyLayout 이 만든다
+local fullToastVisible = false
 
 local function applyLayout(compact: boolean, scale: number)
 	local size = if compact then 48 else 64
@@ -114,6 +97,7 @@ local function applyLayout(compact: boolean, scale: number)
 		slot.button.Position = UDim2.fromOffset((i - 1) * (size + gap), 0)
 		slot.button.Size = UDim2.fromOffset(size, size)
 		slot.keyLabel.Position = UDim2.fromOffset(if compact then 5 else 7, if compact then 2 else 4)
+		slot.nameLabel.TextSize = Kit.textSize(if compact then 12 else 13)
 		slot.nameLabel.Position = UDim2.fromOffset(1, size / 2 - 14)
 		slot.nameLabel.Size = UDim2.fromOffset(size - 2, 28)
 		slot.countLabel.Position = UDim2.fromOffset(if compact then 5 else 7, size - (if compact then 16 else 20))
@@ -124,23 +108,32 @@ local function applyLayout(compact: boolean, scale: number)
 	local statusHeight = if compact then 36 else 52
 	toastScale.Scale = scale
 	toastHolder.Position = UDim2.new(0.5, 0, 1, -(bottom + size + gap + statusHeight + gap) * scale)
-	local height = if compact then 28 else 36
-	fullToast.Size = UDim2.fromOffset(0, height)
-	toastText.Size = UDim2.fromOffset(0, height)
-	toastText.TextSize = Kit.textSize(if compact then 12 else 14)
-	toastPadding.PaddingLeft = UDim.new(0, if compact then 10 else 16)
-	toastPadding.PaddingRight = toastPadding.PaddingLeft
-	toastLayout.Padding = UDim.new(0, if compact then 4 else 8)
+	if fullToast then
+		fullToast:Destroy()
+	end
+	local toast = Kit.toast(toastHolder, "인벤토리가 가득 찼습니다", C.warning, compact)
+	toast.Name = "InventoryFullToast"
+	toast.AnchorPoint = Vector2.new(0.5, 1)
+	toast.Position = UDim2.fromScale(0.5, 1)
+	toast.Visible = fullToastVisible
+	fullToast = toast
+end
+
+local function setFullToast(visible: boolean)
+	fullToastVisible = visible
+	if fullToast then
+		fullToast.Visible = visible
+	end
 end
 
 local toastToken = 0
 local function showFullToast()
 	toastToken += 1
 	local myToken = toastToken
-	fullToast.Visible = true
+	setFullToast(true)
 	task.delay(1.6, function()
 		if toastToken == myToken then
-			fullToast.Visible = false
+			setFullToast(false)
 		end
 	end)
 end
@@ -150,10 +143,11 @@ player:GetAttributeChangedSignal("InventoryFullPing"):Connect(showFullToast)
 local function refreshVisuals()
 	for _, slot in ipairs(slots) do
 		local isSelected = (selectedIndex == slot.index) and (slot.tool ~= nil)
-		slot.stroke.Color = isSelected and C.primary or C.border
-		slot.stroke.Thickness = isSelected and 2 or 1
-		slot.button.BackgroundColor3 = isSelected and C.surface3 or C.surface1
-		slot.keyLabel.TextColor3 = isSelected and C.text or C.tertiary
+		slot.stroke.Thickness = if isSelected then 2 else 1
+		slot.stroke.Transparency = if isSelected then 0 else 0.75
+		slot.button.BackgroundColor3 = if isSelected then C.surface2 else C.surface
+		slot.button.BackgroundTransparency = if isSelected then 0.02 else 0.22
+		slot.keyLabel.TextColor3 = if isSelected then C.text else C.secondary
 
 		if slot.tool then
 			-- 표시 이름: Attribute DisplayName(한글) 우선, 없으면 Tool.Name

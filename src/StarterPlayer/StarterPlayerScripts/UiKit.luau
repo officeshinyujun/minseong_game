@@ -24,38 +24,35 @@ Kit.actions = {} :: {
 	canDrop: (() -> boolean)?,
 }
 
+-- 디자인 "막차 기록": 낡은 종이·잉크·마른 피. 화면은 이 이름만 쓴다.
 Kit.Color = {
-	canvas = Color3.fromHex("0a0a0a"),
-	surface1 = Color3.fromHex("151515"),
-	surface2 = Color3.fromHex("1a1a1a"),
-	surface3 = Color3.fromHex("1f1f1f"),
-	border = Color3.fromHex("2a2a2a"),
-	borderSubtle = Color3.fromHex("242424"),
-	borderStrong = Color3.fromHex("6e6e6e"),
-	pressed = Color3.fromHex("2a2a2a"),
-	hover = Color3.fromHex("1f1f1f"),
-	text = Color3.fromHex("ededed"),
-	secondary = Color3.fromHex("adadad"),
-	tertiary = Color3.fromHex("858585"),
-	primary = Color3.fromHex("ededed"),
-	primaryPressed = Color3.fromHex("d8d8d8"),
-	onPrimary = Color3.fromHex("0a0a0a"),
-	success = Color3.fromHex("77b88b"),
-	successBg = Color3.fromHex("193b29"),
-	warning = Color3.fromHex("e9b456"),
-	warningBg = Color3.fromHex("473114"),
-	danger = Color3.fromHex("e77d70"),
-	dangerBg = Color3.fromHex("4c1c1b"),
-	dangerLine = Color3.fromHex("bc4039"),
-	info = Color3.fromHex("79a9ed"),
+	canvas = Color3.fromHex("080706"),
+	surface = Color3.fromHex("100E0C"),
+	surface2 = Color3.fromHex("1A1714"),
+	text = Color3.fromHex("E8E0CF"),
+	secondary = Color3.fromHex("B4AB9A"),
+	faint = Color3.fromHex("6E665A"), -- 장식·테두리만. 글자에는 쓰지 않는다
+	line = Color3.fromHex("E8E0CF"),
+	accent = Color3.fromHex("9E2B25"), -- 채움에만. 빨간 글자는 danger
+	onPrimary = Color3.fromHex("F4ECDB"),
+	danger = Color3.fromHex("F08A7C"),
+	warning = Color3.fromHex("DCAE5C"),
+	success = Color3.fromHex("A3C09E"),
+	alert = Color3.fromHex("2A1C0C"), -- 알림의 갈색 잉크 막
+	alertText = Color3.fromHex("F6E3BC"),
 }
 local C = Kit.Color
 
-local FAMILY = "rbxasset://fonts/families/BuilderSans.json"
+-- 한글을 자체 글리프로 그리는 글꼴은 이 둘뿐이다. 명조(Serif)는 SemiBold 이상만 (그 아래는 흐리다)
+local SERIF = 12187366846 -- Noto Serif HK
+local GOTHIC = 12187361718 -- Nanum Gothic
 Kit.Font = {
-	regular = Font.new(FAMILY, Enum.FontWeight.Regular),
-	medium = Font.new(FAMILY, Enum.FontWeight.Medium),
-	semibold = Font.new(FAMILY, Enum.FontWeight.SemiBold),
+	title = Font.fromId(SERIF, Enum.FontWeight.Heavy),
+	bold = Font.fromId(SERIF, Enum.FontWeight.Bold),
+	body = Font.fromId(SERIF, Enum.FontWeight.SemiBold),
+	small = Font.fromId(GOTHIC, Enum.FontWeight.Regular),
+	smallBold = Font.fromId(GOTHIC, Enum.FontWeight.Bold),
+	smallHeavy = Font.fromId(GOTHIC, Enum.FontWeight.ExtraBold),
 }
 local F = Kit.Font
 
@@ -64,17 +61,12 @@ function Kit.textSize(css: number): number
 	return math.floor(css * 1.15 + 0.5)
 end
 
-function Kit.corner(parent: Instance, radius: number)
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = if radius >= 9999 then UDim.new(1, 0) else UDim.new(0, radius)
-	corner.Parent = parent
-end
-
-function Kit.stroke(parent: Instance, color: Color3, thickness: number?): UIStroke
+function Kit.stroke(parent: Instance, color: Color3, thickness: number?, transparency: number?): UIStroke
 	local stroke = Instance.new("UIStroke")
 	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	stroke.Color = color
 	stroke.Thickness = thickness or 1
+	stroke.Transparency = transparency or 0
 	stroke.Parent = parent
 	return stroke
 end
@@ -82,9 +74,9 @@ end
 type BoxOptions = {
 	color: Color3?,
 	transparency: number?,
-	radius: number?,
 	stroke: Color3?,
 	thickness: number?,
+	strokeTransparency: number?,
 }
 
 function Kit.frame(parent: Instance, x: number, y: number, w: number, h: number, options: BoxOptions?): Frame
@@ -93,13 +85,10 @@ function Kit.frame(parent: Instance, x: number, y: number, w: number, h: number,
 	frame.Position = UDim2.fromOffset(x, y)
 	frame.Size = UDim2.fromOffset(w, h)
 	frame.BorderSizePixel = 0
-	frame.BackgroundColor3 = o.color or C.surface1
+	frame.BackgroundColor3 = o.color or C.surface
 	frame.BackgroundTransparency = o.transparency or (if o.color then 0 else 1)
-	if o.radius then
-		Kit.corner(frame, o.radius)
-	end
 	if o.stroke then
-		Kit.stroke(frame, o.stroke, o.thickness)
+		Kit.stroke(frame, o.stroke, o.thickness, o.strokeTransparency)
 	end
 	frame.Parent = parent
 	return frame
@@ -120,7 +109,7 @@ function Kit.label(parent: Instance, x: number, y: number, w: number, h: number,
 	label.RichText = true
 	label.Text = text
 	label.TextSize = Kit.textSize(css)
-	label.FontFace = o.font or F.medium
+	label.FontFace = o.font or (if css <= 12 then F.small else F.body)
 	label.TextColor3 = o.color or C.text
 	label.TextXAlignment = o.align or Enum.TextXAlignment.Left
 	label.Parent = parent
@@ -129,7 +118,7 @@ end
 
 -- RichText 안에서 일부 글자만 강조한다
 function Kit.strong(text: string, color: Color3?): string
-	return `<font weight="semibold" color="#{(color or C.text):ToHex()}">{text}</font>`
+	return `<font weight="bold" color="#{(color or C.text):ToHex()}">{text}</font>`
 end
 
 local function padding(parent: Instance, x: number, y: number)
@@ -160,41 +149,173 @@ function Kit.fill(item: GuiObject)
 	flex.Parent = item
 end
 
+-- ───────── 장식: 겹줄 · 패널 · 도장 · 마름모 ─────────
+
+local function fadeEdges(parent: Instance, edge: number)
+	local gradient = Instance.new("UIGradient")
+	gradient.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(edge, 0),
+		NumberSequenceKeypoint.new(1 - edge, 0),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	gradient.Parent = parent
+end
+
+-- 겹줄: 2px + 간격 2px + 1px (높이 5)
+function Kit.rule(parent: Instance, x: number, y: number, w: number, transparency: number?): (Frame, Frame)
+	local t = transparency or 0.35
+	local thick = Kit.frame(parent, x, y, w, 2, { color = C.line, transparency = t })
+	local thin = Kit.frame(parent, x, y + 4, w, 1, { color = C.line, transparency = t + 0.25 })
+	return thick, thin
+end
+
+type PanelOptions = {
+	transparency: number?,
+	fade: boolean?, -- 좌우 가장자리가 번지며 사라진다 (HUD 카드)
+	tone: Color3?, -- 줄 색으로 상태를 알린다
+}
+
+-- 잉크 막 + 위 겹줄, 아래 한 줄. 모서리는 각지게. 줄은 비율 크기라 패널 높이를 바꿔도 따라간다.
+function Kit.panel(parent: Instance, x: number, y: number, w: number, h: number, options: PanelOptions?): Frame
+	local o: PanelOptions = options or {}
+	local panel = Kit.frame(parent, x, y, w, h, { color = C.surface, transparency = o.transparency or 0.08 })
+	local inset = 0
+	if o.fade then
+		fadeEdges(panel, 0.14)
+		inset = 0.06
+	end
+	for _, spec in { { 0, 0, 2, 0.35 }, { 0, 4, 1, 0.6 }, { 1, -1, 1, 0.6 } } do
+		local rule = Instance.new("Frame")
+		rule.Name = "Rule"
+		rule.Position = UDim2.new(inset, 0, spec[1], spec[2])
+		rule.Size = UDim2.new(1 - inset * 2, 0, 0, spec[3])
+		rule.BorderSizePixel = 0
+		rule:SetAttribute("Base", spec[4])
+		rule.Parent = panel
+	end
+	Kit.setTone(panel, o.tone)
+	return panel
+end
+
+function Kit.setTone(panel: Frame, tone: Color3?)
+	for _, child in panel:GetChildren() do
+		if child.Name == "Rule" and child:IsA("Frame") then
+			local base = child:GetAttribute("Base") :: number
+			child.BackgroundColor3 = tone or C.line
+			child.BackgroundTransparency = if tone then base - 0.25 else base
+		end
+	end
+end
+
+function Kit.diamond(parent: Instance, x: number, y: number, size: number, color: Color3): Frame
+	local diamond = Kit.frame(parent, x, y, size, size, { color = color })
+	diamond.Rotation = 45
+	return diamond
+end
+
+-- 붉은 도장 (역 번호·순서 번호). inner 는 안쪽 1px 테두리 (작은 화면에서는 뺀다)
+function Kit.stamp(parent: Instance, x: number, y: number, w: number, h: number, text: string, css: number, inner: boolean): (Frame, TextLabel)
+	local stamp = Kit.frame(parent, x, y, w, h, { color = C.accent, transparency = 0.1 })
+	stamp.Rotation = -4
+	if inner then
+		local edge = Kit.frame(stamp, 0, 0, 0, 0, { stroke = C.onPrimary, strokeTransparency = 0.2 })
+		edge.Position = UDim2.fromOffset(2, 2)
+		edge.Size = UDim2.new(1, -4, 1, -4)
+	end
+	local label = Kit.label(stamp, 0, 0, 0, 0, text, css, {
+		color = C.onPrimary,
+		font = F.title,
+		align = Enum.TextXAlignment.Center,
+	})
+	label.Size = UDim2.fromScale(1, 1)
+	return stamp, label
+end
+
+-- 알림: 갈색 잉크 막 + 마름모. 글 길이에 맞춰 늘어난다.
+function Kit.toast(parent: Instance, text: string, color: Color3, compact: boolean): (Frame, TextLabel)
+	local height = if compact then 28 else 36
+	local toast = Instance.new("Frame")
+	toast.AutomaticSize = Enum.AutomaticSize.X
+	toast.Size = UDim2.fromOffset(if compact then 268 else 330, height) -- 최소 크기
+	toast.BackgroundColor3 = C.alert
+	toast.BackgroundTransparency = 0.04
+	toast.BorderSizePixel = 0
+	fadeEdges(toast, 0.12)
+	padding(toast, if compact then 30 else 40, 0)
+	Kit.row(toast, if compact then 8 else 10, Enum.HorizontalAlignment.Center)
+	Kit.diamond(toast, 0, 0, 8, color)
+	local label = Kit.label(toast, 0, 0, 0, height, "", if compact then 12 else 14, { color = C.alertText, font = F.body })
+	label.RichText = false -- 플레이어 이름이 들어갈 수 있다
+	label.Text = text
+	label.AutomaticSize = Enum.AutomaticSize.X
+	label.LayoutOrder = 1
+	toast.Parent = parent
+	return toast, label
+end
+
 -- ───────── 버튼 ─────────
 
-export type ButtonStyle = "primary" | "secondary" | "filled" | "soft" | "ghost"
+export type ButtonStyle = "primary" | "secondary" | "filled" | "soft" | "ghost" | "danger"
 
-type ButtonLook = { bg: Color3?, hover: Color3, pressed: Color3, text: Color3, line: Color3? }
+type ButtonLook = {
+	bg: Color3,
+	bgTransparency: number,
+	text: Color3,
+	line: Color3?,
+	lineTransparency: number?,
+	thickness: number?,
+	inner: boolean?, -- 채움 안쪽의 1px 선
+}
+
+local QUIET: ButtonLook =
+	{ bg = C.surface2, bgTransparency = 0.25, text = C.text, line = C.line, lineTransparency = 0.6 }
 
 local BUTTON_STYLES: { [string]: ButtonLook } = {
-	primary = { bg = C.primary, hover = C.primaryPressed, pressed = C.primaryPressed, text = C.onPrimary },
-	secondary = { hover = C.hover, pressed = C.pressed, text = C.text, line = C.border },
-	filled = { bg = C.surface2, hover = C.hover, pressed = C.pressed, text = C.text, line = C.border },
-	soft = { bg = C.surface3, hover = C.hover, pressed = C.pressed, text = C.text },
-	ghost = { hover = C.hover, pressed = C.pressed, text = C.text },
+	primary = { bg = C.accent, bgTransparency = 0, text = C.onPrimary, inner = true },
+	secondary = QUIET,
+	filled = QUIET,
+	soft = { bg = C.surface2, bgTransparency = 0, text = C.text, line = C.line, lineTransparency = 0, thickness = 2 },
+	ghost = { bg = C.surface2, bgTransparency = 1, text = C.secondary },
+	danger = { bg = C.surface2, bgTransparency = 0, text = C.danger, line = C.danger, thickness = 2 },
 }
+
+-- 눌린 동안 1px 아래로
+local function sink(button: TextButton, down: boolean)
+	if (button:GetAttribute("Sunk") == true) == down then
+		return
+	end
+	button:SetAttribute("Sunk", down)
+	button.Position += UDim2.fromOffset(0, if down then 1 else -1)
+end
 
 local function paintButton(button: TextButton)
 	local look = BUTTON_STYLES[button:GetAttribute("Style") :: string]
 	local enabled = button:GetAttribute("Disabled") ~= true
 	local state = if enabled then button:GetAttribute("Pointer") else nil
-	local bg = look.bg
-	if state == "pressed" then
-		bg = look.pressed
+	local bg, transparency = look.bg, look.bgTransparency
+	if not enabled then
+		bg, transparency = C.surface2, 0.25
+	elseif state == "pressed" then
+		bg, transparency = look.bg:Lerp(Color3.new(0, 0, 0), 0.1), math.min(transparency, 0.1)
 	elseif state == "hover" then
-		bg = look.hover
+		bg, transparency = look.bg:Lerp(Color3.new(1, 1, 1), 0.08), math.min(transparency, 0.1)
 	end
-	-- 사용 불가는 불투명도 40%
-	button.BackgroundColor3 = bg or C.surface1
-	button.BackgroundTransparency = if not bg then 1 elseif enabled then 0 else 0.6
-	button.TextColor3 = look.text
-	button.TextTransparency = if enabled then 0 else 0.6
+	sink(button, state == "pressed")
+	button.BackgroundColor3 = bg
+	button.BackgroundTransparency = transparency
+	button.TextColor3 = if enabled then look.text else C.secondary
 	button.Active = enabled
 	local stroke = button:FindFirstChildOfClass("UIStroke")
 	if stroke then
-		stroke.Enabled = look.line ~= nil
-		stroke.Color = look.line or C.border
-		stroke.Transparency = if enabled then 0 else 0.6
+		stroke.Enabled = not enabled or look.line ~= nil
+		stroke.Color = if enabled then look.line or C.line else C.line
+		stroke.Thickness = if enabled then look.thickness or 1 else 1
+		stroke.Transparency = if enabled then look.lineTransparency or 0 else 0.85
+	end
+	local inner = button:FindFirstChild("Inner") :: Frame?
+	if inner then
+		inner.Visible = enabled and look.inner == true
 	end
 end
 
@@ -215,10 +336,12 @@ function Kit.button(parent: Instance, x: number, y: number, w: number, h: number
 	button.BorderSizePixel = 0
 	button.Text = text
 	button.TextSize = Kit.textSize(css)
-	button.FontFace = if css >= 16 then F.semibold else F.medium
+	button.FontFace = if css <= 12 then F.smallHeavy else F.bold
 	button.AutoButtonColor = false
-	Kit.corner(button, 8)
-	Kit.stroke(button, C.border)
+	Kit.stroke(button, C.line)
+	local inner = Kit.frame(button, 4, 4, 0, 0, { stroke = C.onPrimary, strokeTransparency = 0.55 })
+	inner.Name = "Inner"
+	inner.Size = UDim2.new(1, -8, 1, -8)
 	Kit.setStyle(button, style)
 
 	local function pointer(state: string?)
@@ -244,32 +367,30 @@ end
 
 -- ───────── 태그 · 키 · 게이지 ─────────
 
-export type TagKind = "neutral" | "success" | "warning" | "danger"
+-- 도장 테두리. host 는 방장 (2px, 비뚤게)
+export type TagKind = "neutral" | "success" | "warning" | "danger" | "host"
 
 local TAG_STYLES = {
-	neutral = { bg = C.surface3, text = C.secondary },
-	success = { bg = C.successBg, text = C.success },
-	warning = { bg = C.warningBg, text = C.warning },
-	danger = { bg = C.dangerBg, text = C.danger },
+	neutral = { color = C.secondary, thickness = 1, rotation = 0 },
+	success = { color = C.success, thickness = 1, rotation = 0 },
+	warning = { color = C.warning, thickness = 1, rotation = 0 },
+	danger = { color = C.danger, thickness = 1, rotation = 0 },
+	host = { color = C.danger, thickness = 2, rotation = -3 },
 }
 
--- 글자 길이에 맞춰 늘어나는 태그. dot 이면 앞에 점을 붙인다.
-function Kit.tag(parent: Instance, x: number, y: number, text: string, kind: TagKind, dot: boolean?): Frame
+-- 글자 길이에 맞춰 늘어나는 태그 (높이 22)
+function Kit.tag(parent: Instance, x: number, y: number, text: string, kind: TagKind): Frame
 	local tag = Instance.new("Frame")
 	tag.Position = UDim2.fromOffset(x, y)
 	tag.AutomaticSize = Enum.AutomaticSize.X
-	tag.Size = UDim2.fromOffset(0, 24)
+	tag.Size = UDim2.fromOffset(0, 22)
+	tag.BackgroundTransparency = 1
 	tag.BorderSizePixel = 0
-	Kit.corner(tag, 6)
-	padding(tag, 8, 0)
+	Kit.stroke(tag, C.secondary)
+	padding(tag, 10, 0)
 	Kit.row(tag, 4)
-	if dot then
-		local point = Kit.frame(tag, 0, 0, 6, 6, { color = C.secondary, radius = 9999 })
-		point.Name = "Dot"
-	end
-	local label = Kit.label(tag, 0, 0, 0, 24, text, 12)
+	local label = Kit.label(tag, 0, 0, 0, 22, text, 12, { font = F.bold })
 	label.Name = "Label"
-	label.LayoutOrder = 1
 	label.AutomaticSize = Enum.AutomaticSize.X
 	Kit.setTag(tag, text, kind)
 	tag.Parent = parent
@@ -278,14 +399,13 @@ end
 
 function Kit.setTag(tag: Frame, text: string, kind: TagKind)
 	local style = TAG_STYLES[kind]
-	tag.BackgroundColor3 = style.bg
 	local label = tag:FindFirstChild("Label") :: TextLabel
 	label.Text = text
-	label.TextColor3 = style.text
-	local dot = tag:FindFirstChild("Dot") :: Frame?
-	if dot then
-		dot.BackgroundColor3 = style.text
-	end
+	label.TextColor3 = style.color
+	tag.Rotation = style.rotation
+	local stroke = tag:FindFirstChildOfClass("UIStroke") :: UIStroke
+	stroke.Color = style.color
+	stroke.Thickness = style.thickness
 end
 
 function Kit.kbd(parent: Instance, text: string, order: number?): TextLabel
@@ -293,15 +413,14 @@ function Kit.kbd(parent: Instance, text: string, order: number?): TextLabel
 	cap.LayoutOrder = order or 0
 	cap.AutomaticSize = Enum.AutomaticSize.X
 	cap.Size = UDim2.fromOffset(8, 20) -- 좌우 padding 6 을 더해 최소 20
-	cap.BackgroundColor3 = C.surface3
+	cap.BackgroundColor3 = C.surface2
 	cap.BorderSizePixel = 0
 	cap.Text = text
-	cap.TextColor3 = C.secondary
+	cap.TextColor3 = C.text
 	cap.TextSize = Kit.textSize(12)
-	cap.FontFace = F.medium
+	cap.FontFace = F.smallBold
 	padding(cap, 6, 0)
-	Kit.corner(cap, 6)
-	Kit.stroke(cap, C.border)
+	Kit.stroke(cap, C.line, 1, 0.6)
 	cap.Parent = parent
 	return cap
 end
@@ -332,7 +451,7 @@ function Kit.line(
 
 	for order, segment in segments do
 		if type(segment) == "string" then
-			local label = Kit.label(row, 0, 0, 0, 24, segment, css, { color = color, font = font or F.regular })
+			local label = Kit.label(row, 0, 0, 0, 24, segment, css, { color = color, font = font or F.small })
 			label.LayoutOrder = order
 			label.AutomaticSize = Enum.AutomaticSize.X
 		else
@@ -371,12 +490,18 @@ function Kit.line(
 	return row
 end
 
--- 높이 6 게이지. 채움 Frame 을 돌려준다.
-function Kit.bar(parent: Instance, x: number, y: number, w: number, color: Color3): (Frame, Frame)
-	local back = Kit.frame(parent, x, y, w, 6, { color = C.pressed, radius = 9999 })
-	local fill = Kit.frame(back, 0, 0, 0, 6, { color = color, radius = 9999 })
+-- 게이지. cells 를 주면 그 수만큼 눈금으로 끊는다. 배경 Frame 과 채움 Frame 을 돌려준다.
+function Kit.bar(parent: Instance, x: number, y: number, w: number, color: Color3, height: number?, cells: number?): (Frame, Frame)
+	local back = Kit.frame(parent, x, y, w, height or 6, { color = C.line, transparency = 0.82 })
+	local fill = Kit.frame(back, 0, 0, 0, 0, { color = color })
 	fill.Name = "Fill"
 	fill.Size = UDim2.fromScale(1, 1)
+	for i = 1, (cells or 1) - 1 do
+		local gap = Kit.frame(back, 0, 0, 0, 0, { color = C.surface })
+		gap.Position = UDim2.new(i / (cells :: number), 0, 0, -1)
+		gap.Size = UDim2.new(0, 1, 1, 2)
+		gap.ZIndex = 2
+	end
 	return back, fill
 end
 

@@ -20,19 +20,8 @@ gui.ResetOnSpawn = false
 gui.Parent = playerGui
 Kit.bindHud(gui) -- 로비·게임 오버에서는 다른 HUD 와 함께 숨긴다
 
-local button = Instance.new("TextButton")
+local button = Kit.button(gui, 0, 0, 170, 44, "잡히기 테스트 [T]", 14, "danger")
 button.Position = UDim2.new(0, 16, 0.4, 0)
-button.Size = UDim2.fromOffset(170, 36)
-button.BackgroundColor3 = Color3.fromRGB(150, 50, 55)
-button.TextColor3 = Color3.new(1, 1, 1)
-button.Font = Enum.Font.GothamBold
-button.TextSize = 15
-button.Text = "잡히기 테스트 [T]"
-button.Parent = gui
-
-local corner = Instance.new("UICorner")
-corner.CornerRadius = UDim.new(0, 8)
-corner.Parent = button
 
 local function request()
 	debugCatch:FireServer()

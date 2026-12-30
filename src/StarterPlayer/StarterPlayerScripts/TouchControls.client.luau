@@ -30,18 +30,14 @@ type TouchButton = { button: TextButton, stroke: UIStroke, held: boolean, on: bo
 local function paint(item: TouchButton)
 	local button = item.button
 	if item.on then
-		button.BackgroundColor3 = if item.held then C.primaryPressed else C.primary
-		button.TextColor3 = C.onPrimary
+		button.BackgroundColor3 = if item.held then C.accent:Lerp(Color3.new(0, 0, 0), 0.1) else C.accent
 	else
-		button.BackgroundColor3 = if item.held and item.enabled then C.pressed else C.surface1
-		button.TextColor3 = C.text
+		button.BackgroundColor3 = if item.held and item.enabled then C.surface2 else C.surface
 	end
-	item.stroke.Enabled = not item.on
-	-- 사용 불가는 불투명도 40%
-	local fade = if item.enabled then 0 else 0.6
-	button.BackgroundTransparency = fade
-	button.TextTransparency = fade
-	item.stroke.Transparency = fade
+	button.BackgroundTransparency = if item.on then 0 else 0.25
+	button.TextColor3 = if not item.enabled then C.secondary elseif item.on then C.onPrimary else C.text
+	item.stroke.Color = if item.on then C.onPrimary else C.line
+	item.stroke.Transparency = if not item.enabled then 0.85 elseif item.on then 0.45 else 0.6
 end
 
 local buttons: { [string]: TouchButton } = {}
@@ -56,11 +52,10 @@ local function add(name: string, column: number, row: number, press: () -> ())
 	button.AutoButtonColor = false
 	button.Text = name
 	button.TextSize = Kit.textSize(12)
-	button.FontFace = Kit.Font.medium
-	Kit.corner(button, 9999)
+	button.FontFace = Kit.Font.smallHeavy
 	local item: TouchButton = {
 		button = button,
-		stroke = Kit.stroke(button, C.border),
+		stroke = Kit.stroke(button, C.line),
 		held = false,
 		on = false,
 		enabled = true,

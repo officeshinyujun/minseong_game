@@ -17,6 +17,15 @@ local spectateLabel: TextLabel? = nil
 local prevButton: TextButton? = nil
 local nextButton: TextButton? = nil
 local reviveButton: TextButton? = nil
+local lobbyButton: TextButton? = nil
+local refreshLobbyButton: () -> () -- updateSpectateCamera 가 먼저 쓴다
+local lobbyNote: TextLabel? = nil
+local resizePanel: ((confirming: boolean) -> ())? = nil
+
+-- "로비로 돌아가기": 중간 합류가 없어 되돌릴 수 없으므로 두 번 눌러야 나간다
+local CONFIRM_SECONDS = 4
+local lobbyState: "idle" | "confirm" | "moving" = "idle"
+local confirmToken = 0
 
 local isGameOverVisible = false
 local isRequestingRevive = false
@@ -54,6 +63,10 @@ local function updateSpectateCamera()
 	end
 
 	local targets = getAliveTargets()
+	if lobbyState == "idle" and lobbyButton then
+		-- 남은 사람이 없어지면 주 버튼으로 바뀐다
+		refreshLobbyButton()
+	end
 	if #targets > 0 then
 		if spectateIndex < 1 then
 			spectateIndex = #targets
@@ -139,6 +152,69 @@ local function refreshReviveButton()
 	end
 end
 
+-- Studio 는 같은 서버가 로비와 게임을 겸해 ServerRole 이 "Lobby" 여도 게임 중이면 보여 준다
+local function canReturn(): boolean
+	return Workspace:GetAttribute("ServerRole") == "Game" or RunService:IsStudio()
+end
+
+function refreshLobbyButton()
+	local btn = lobbyButton
+	if not btn then
+		return
+	end
+	btn.Visible = canReturn()
+	local errorText = player:GetAttribute("LobbyError")
+	local mode = player:GetAttribute("ReviveMode")
+	local canRevive = mode == "Real" or mode == "StudioFake"
+	if lobbyState == "confirm" then
+		btn.Text = if compact then "한 번 더 누르기" else "한 번 더 누르면 로비로 나갑니다"
+		Kit.setStyle(btn, "danger")
+	elseif lobbyState == "moving" then
+		btn.Text = "로비로 이동 중..."
+		Kit.setStyle(btn, "secondary")
+	else
+		-- 휴대폰 버튼은 좁아서 문구를 줄인다
+		btn.Text = if type(errorText) ~= "string"
+			then "로비로 돌아가기"
+			elseif compact then "실패 · 다시 누르기"
+			else "이동 실패 · 다시 누르기"
+		-- 관전할 사람도 부활도 없으면 이 버튼이 주 버튼
+		Kit.setStyle(btn, if #getAliveTargets() == 0 and not canRevive then "primary" else "secondary")
+	end
+	Kit.setEnabled(btn, lobbyState ~= "moving")
+	if lobbyNote then
+		lobbyNote.Visible = lobbyState == "confirm" and not compact
+	end
+	if resizePanel then
+		resizePanel(lobbyState == "confirm")
+	end
+end
+
+local function setLobbyState(nextState: "idle" | "confirm" | "moving")
+	lobbyState = nextState
+	confirmToken += 1
+	refreshLobbyButton()
+end
+
+local function pressLobby()
+	if not isGameOverVisible or lobbyState == "moving" then
+		return
+	end
+	local remote = ReplicatedStorage:FindFirstChild("LobbyRequest")
+	if lobbyState == "confirm" and remote and remote:IsA("RemoteEvent") then
+		setLobbyState("moving")
+		remote:FireServer("return")
+		return
+	end
+	setLobbyState("confirm")
+	local token = confirmToken
+	task.delay(CONFIRM_SECONDS, function()
+		if confirmToken == token then
+			setLobbyState("idle")
+		end
+	end)
+end
+
 local function getReviveRemote(): RemoteEvent?
 	local remotes = ReplicatedStorage:WaitForChild("Remotes", 8)
 	local remote = remotes and remotes:WaitForChild("RequestRevive", 8)
@@ -185,29 +261,43 @@ local function buildPanel(gui: ScreenGui, scale: number)
 		return if compact then phone else desktop
 	end
 
-	local width, height = pick(480, 560), pick(216, 124)
+	local width, height = pick(480, 560), pick(if canReturn() then 276 else 216, 124)
 	local holder, holderScale = Kit.holder(gui, Vector2.new(0.5, 1), width, height)
 	holderScale.Scale = scale
 	holder.Position = UDim2.new(0.5, 0, 1, -pick(24, 8) * scale)
 
-	local panel = Kit.frame(holder, 0, 0, width, height, {
-		color = C.surface1,
-		radius = 12,
-		stroke = C.dangerLine,
-		thickness = 2,
-	})
+	local panel = Kit.panel(holder, 0, 0, width, height, { transparency = 0.06, tone = C.danger })
 	panel.Name = "Panel"
 	panel.Active = true
 
 	local center = Enum.TextXAlignment.Center
+	-- 확인 상태에서는 안내 한 줄만큼 데스크톱 패널이 늘어난다
+	resizePanel = function(confirming: boolean)
+		local h = if confirming and not compact then height + 27 else height
+		holder.Size = UDim2.fromOffset(width, h)
+		panel.Size = UDim2.fromOffset(width, h)
+	end
+
+	-- 휴대폰은 제목 오른쪽 위에 둔다 (패널 높이를 늘리지 않는다)
+	local lobbyBtn = Kit.button(panel, pick(20, 416), pick(207, 9), pick(440, 132), pick(48, 44), "로비로 돌아가기", pick(18, 14), "secondary")
+	local note = Kit.label(panel, 0, 264, width, 18, "나가면 이 게임에 다시 들어올 수 없습니다", 12, {
+		color = C.secondary,
+		font = F.small,
+		align = center,
+	})
+	note.Visible = false
+	lobbyBtn.Activated:Connect(pressLobby)
+	lobbyButton = lobbyBtn
+	lobbyNote = note
+
 	Kit.label(panel, 0, pick(21, 14), width, pick(34, 24), "GAME OVER · 관전 모드", pick(28, 18), {
 		color = C.danger,
-		font = F.semibold,
+		font = F.title,
 		align = center,
 	})
 	local subtitle = Kit.label(panel, 0, pick(59, 41), width, 18, subtitleText, pick(14, 12), {
 		color = C.secondary,
-		font = F.regular,
+		font = F.small,
 		align = center,
 	})
 
@@ -215,7 +305,7 @@ local function buildPanel(gui: ScreenGui, scale: number)
 	local buttonW, groupW, edge = pick(112, 64), pick(440, 264), pick(20, 12)
 	local prevBtn = Kit.button(panel, edge, rowY, buttonW, 44, pick("< 이전 (Q)", "< 이전"), 14, "secondary")
 	local spectateText = Kit.label(panel, edge + buttonW, rowY, groupW - buttonW * 2, 44, "관전 대상 확인 중...", pick(14, 12), {
-		color = C.info,
+		font = F.body,
 		align = center,
 	})
 	spectateText.RichText = false -- 표시 이름은 그대로
@@ -248,6 +338,7 @@ local function buildPanel(gui: ScreenGui, scale: number)
 	nextButton = nextBtn
 	reviveButton = reviveBtn
 	refreshReviveButton()
+	refreshLobbyButton()
 end
 
 local function buildGameOverGui()
@@ -295,6 +386,7 @@ local function showGameOver()
 	end
 
 	refreshReviveButton()
+	setLobbyState("idle")
 	screenGui.Enabled = true
 	unlockMousePointer()
 	updateSpectateCamera()
@@ -353,7 +445,15 @@ end)
 
 buildGameOverGui()
 
-player:GetAttributeChangedSignal("ReviveMode"):Connect(refreshReviveButton)
+player:GetAttributeChangedSignal("ReviveMode"):Connect(function()
+	refreshReviveButton()
+	refreshLobbyButton()
+end)
+player:GetAttributeChangedSignal("LobbyError"):Connect(function()
+	if type(player:GetAttribute("LobbyError")) == "string" then
+		setLobbyState("idle")
+	end
+end)
 
 -- 결제창이 닫혔을 때(취소 포함) 버튼을 풀어 준다. 구매 성공이면 서버가 곧 부활시키므로 잠시 둔다.
 pcall(function()

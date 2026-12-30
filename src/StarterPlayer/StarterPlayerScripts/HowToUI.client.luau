@@ -12,7 +12,6 @@ local player = Players.LocalPlayer
 
 local OPEN_KEY = Enum.KeyCode.H
 local NEXT_TEXT = { "다음: 괴물", "다음: 조작", "알겠어요" }
-local CENTER = Enum.TextXAlignment.Center
 
 local window = Kit.screen("HowToGui", 1001) -- 게임오버(999)에 가리지 않게
 window.Enabled = false
@@ -63,18 +62,18 @@ end
 
 local function text(parent: Instance, x: number, y: number, w: number, value: string, css: number, color: Color3?, font: Font?): TextLabel
 	-- y 는 줄의 가운데
-	return Kit.label(parent, x, y - 12, w, 24, value, css, { color = color, font = font or F.regular })
+	return Kit.label(parent, x, y - 12, w, 24, value, css, { color = color, font = font or F.small })
 end
 
 -- 연료통: ItemFactory BUILDERS.FuelCan 의 색과 모양
 local function fuelCan(parent: Instance, x: number, y: number, scale: number)
-	local function part(px: number, py: number, w: number, h: number, radius: number, color: Color3)
-		Kit.frame(parent, x + px * scale, y + py * scale, w * scale, h * scale, { color = color, radius = radius })
+	local function part(px: number, py: number, w: number, h: number, color: Color3)
+		Kit.frame(parent, x + px * scale, y + py * scale, w * scale, h * scale, { color = color })
 	end
-	part(5, 3, 20, 8, 3, Color3.fromRGB(120, 24, 22))
-	part(32, 0, 10, 11, 2, Color3.fromRGB(235, 200, 60))
-	part(0, 10, 48, 56, 6, Color3.fromRGB(190, 40, 36))
-	part(0, 33, 48, 9, 0, Color3.fromRGB(235, 200, 60))
+	part(5, 3, 20, 8, Color3.fromRGB(120, 24, 22))
+	part(32, 0, 10, 11, Color3.fromRGB(235, 200, 60))
+	part(0, 10, 48, 56, Color3.fromRGB(190, 40, 36))
+	part(0, 33, 48, 9, Color3.fromRGB(235, 200, 60))
 end
 
 local b = Kit.strong
@@ -86,7 +85,7 @@ end
 local E = { key = "E" }
 
 local function card(parent: Instance, x: number, y: number, w: number, h: number): Frame
-	return Kit.frame(parent, x, y, w, h, { color = C.surface2, radius = 8, stroke = C.border })
+	return Kit.frame(parent, x, y, w, h, { color = C.surface2, stroke = C.line, strokeTransparency = 0.75 })
 end
 
 local function buildSteps(parent: Instance, x: number, y: number, width: number, height: number, gap: number)
@@ -130,20 +129,14 @@ local function buildSteps(parent: Instance, x: number, y: number, width: number,
 		local box = card(parent, x + (i - 1) * (cardWidth + gap), y, cardWidth, height)
 		local pad = if compact then 12 else 16
 		local titleY = if compact then 33 else 41
-		local num = Kit.label(box, pad, titleY - 12, 24, 24, tostring(i), 12, {
-			color = C.onPrimary,
-			align = CENTER,
-		})
-		num.BackgroundColor3 = C.primary
-		num.BackgroundTransparency = 0
-		Kit.corner(num, 9999)
+		Kit.stamp(box, pad, titleY - 12, 24, 24, tostring(i), 12, false)
 
 		local titleX = pad + 24 + (if compact then 8 else 12)
 		local titleCss = if compact then 14 else 16
 		local titleStep = if compact then 20 else 24
 		for n, value in titles[i] do
 			local lineY = titleY + (n - 1.5) * titleStep
-			text(box, titleX, lineY, cardWidth - titleX - 8, value, titleCss, C.text, if compact then F.medium else F.semibold)
+			text(box, titleX, lineY, cardWidth - titleX - 8, value, titleCss, C.text, F.bold)
 		end
 		if i == 1 then
 			if compact then
@@ -161,18 +154,18 @@ local function buildSteps(parent: Instance, x: number, y: number, width: number,
 end
 
 local function buildFuelBar(parent: Instance, x: number, y: number, width: number): Frame
-	local bar = Kit.frame(parent, x, y, width, 44, { color = C.surface1, radius = 8, stroke = C.warning })
+	local bar = Kit.frame(parent, x, y, width, 44, { color = C.surface2, stroke = C.warning })
 	local css = if compact then 12 else 14
 	local content = Kit.frame(bar, 0, 0, width, 44)
 	Kit.padding(content, if compact then 12 else 16, 0)
 	Kit.row(content, if compact then 10 else 16)
 	local function part(order: number, value: string)
-		local label = Kit.label(content, 0, 0, 0, 44, value, css, { font = F.regular })
+		local label = Kit.label(content, 0, 0, 0, 44, value, css, { font = F.small })
 		label.AutomaticSize = Enum.AutomaticSize.X
 		label.LayoutOrder = order
 	end
 	part(1, "출발할 때마다 연료 " .. yellow("20 사용"))
-	Kit.frame(content, 0, 0, 1, 20, { color = C.borderStrong }).LayoutOrder = 2
+	Kit.frame(content, 0, 0, 1, 20, { color = C.faint }).LayoutOrder = 2
 	part(3, "연료통 하나를 넣으면 " .. yellow("+25"))
 	return bar
 end
@@ -209,7 +202,7 @@ local function buildItems(parent: Instance, x: number, y: number, width: number,
 	for i, item in items do
 		local box = card(parent, x + (i - 1) * (boxWidth + 8), y, boxWidth, height)
 		local titleY = if compact then 16 else 21
-		text(box, 12, titleY, boxWidth - 16, item[1], 14, C.text, F.medium)
+		text(box, 12, titleY, boxWidth - 16, item[1], 14, C.text, F.bold)
 		text(box, 12, height - titleY, boxWidth - 16, item[2], if compact then 12 else 14, C.secondary)
 	end
 end
@@ -234,33 +227,34 @@ local function closeButton(panel: Frame, x: number, y: number, w: number)
 end
 
 local function buildDesktop(panel: Frame)
-	Kit.label(panel, 32, 24, 300, 34, "하는 법", 28, { font = F.semibold })
-	text(panel, 32, 74, 800, "목표: 열차를 타고 역을 하나씩 지나며 " .. yellow("최대한 오래 살아남기"), 16, C.secondary)
+	Kit.label(panel, 32, 24, 300, 34, "하는 법", 28, { font = F.title })
+	text(panel, 32, 74, 800, "목표: 열차를 타고 역을 하나씩 지나며 " .. yellow("최대한 오래 살아남기"), 16, C.secondary, F.body)
 	closeButton(panel, 920, 24, 88)
+	Kit.rule(panel, 32, 96, 976, 0.6)
 
-	text(panel, 32, 116, 420, "열차가 역에 서면", 14, C.tertiary, F.medium)
+	text(panel, 32, 116, 420, "열차가 역에 서면", 14, C.secondary, F.smallHeavy)
 	buildSteps(panel, 32, 134, 976, 138, 12)
 	buildFuelBar(panel, 32, 280, 976)
 
-	text(panel, 32, 354, 440, "괴물 (2역부터 나옵니다)", 14, C.tertiary, F.medium)
-	line(panel, 32, 384, 440, { "앞을 못 봅니다. " .. yellow("소리로") .. " 찾아옵니다." }, 16, C.text, F.semibold)
+	text(panel, 32, 354, 440, "괴물 (2역부터 나옵니다)", 14, C.secondary, F.smallHeavy)
+	line(panel, 32, 384, 440, { "앞을 못 봅니다. " .. yellow("소리로") .. " 찾아옵니다." }, 16, C.text, F.body)
 	buildMonsterRows(panel, 32, 416, 32, 440)
 
-	text(panel, 504, 354, 420, "조작", 14, C.tertiary, F.medium)
+	text(panel, 504, 354, 420, "조작", 14, C.secondary, F.smallHeavy)
 	buildKeys(panel, 504, 384, 32, 246, 2, KEYS)
 	line(panel, 504, 522, 504, { USE_TEXT }, 14, C.secondary)
 	buildItems(panel, 504, 540, 504, 63)
 
-	text(panel, 32, 648, 640, "오른쪽 위 '하는 법' 버튼으로 언제든 다시 볼 수 있어요", 14, C.tertiary)
+	text(panel, 32, 648, 640, "'하는 법' 버튼으로 언제든 다시 볼 수 있어요", 14, C.secondary)
 	Kit.button(panel, 788, 624, 220, 48, "알겠어요", 18, "primary").Activated:Connect(function()
 		setOpen(false)
 	end)
 end
 
 local function buildCompact(panel: Frame)
-	Kit.label(panel, 12, 24, 62, 22, "하는 법", 18, { font = F.semibold })
+	Kit.label(panel, 10, 23, 72, 24, "하는 법", 18, { font = F.title })
 	for i, name in { "할 일", "괴물", "조작" } do
-		local button = Kit.button(panel, 77 + (i - 1) * 96, 12, 92, 44, name, 14, "ghost")
+		local button = Kit.button(panel, 84 + (i - 1) * 96, 12, 92, 44, name, 14, "ghost")
 		button.Activated:Connect(function()
 			showTab(i)
 		end)
@@ -310,11 +304,7 @@ local function build()
 	if compact then
 		x, y, w, h = 47, 58, 750, 324
 	end
-	local panel = Kit.frame(stage, x, y, w, h, {
-		color = C.surface1,
-		radius = 12,
-		stroke = C.border,
-	})
+	local panel = Kit.panel(stage, x, y, w, h, { transparency = 0.06 })
 	panel.Active = true
 
 	hud:ClearAllChildren()

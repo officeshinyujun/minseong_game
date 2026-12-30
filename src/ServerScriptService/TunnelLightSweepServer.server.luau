@@ -114,7 +114,9 @@ RunService.Heartbeat:Connect(function(dt: number)
 		return
 	end
 
-	local baseCF = TRAIN_PRIMARY.CFrame
+	-- 터널에서는 클라이언트가 열차를 CruiseOffset 만큼 옮겨 그린다 (TrainMotion)
+	local cruise = TRAIN_MODEL:GetAttribute("CruiseOffset")
+	local baseCF = TRAIN_PRIMARY.CFrame + (if typeof(cruise) == "Vector3" then cruise else Vector3.zero)
 	local halfSpan = LENGTH_SPAN * 0.5
 	local step = (SWEEP_SPEED * dt) / LENGTH_SPAN
 
